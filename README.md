@@ -1,10 +1,10 @@
 # HekimPlus
 
-Hekim-danisan takip ve sohbet arayuzu. Projede duygu analizi backend'i olarak `savasy` kullanimda ve varsayilan model olarak egitilmis checkpoint ayarlidir.
+Hekim-danışan takip ve sohbet arayüzü. Projede duygu analizi backend'i olarak `savasy` kullanımda ve varsayılan model olarak eğitilmiş checkpoint ayarlıdır.
 
 ## 1) Gereksinimler
 
-- Python 3.11+ (onerilen)
+- Python 3.11+ (önerilen)
 - Windows PowerShell veya bash
 
 ## 2) Kurulum
@@ -20,37 +20,37 @@ PowerShell:
 pip install -r requirements.txt
 ```
 
-## 3) Veritabani ve baslatma
+## 3) Veritabanı ve başlatma
 
 ```bash
 python manage.py migrate
 python manage.py runserver
 ```
 
-Uygulama acildiktan sonra:
-- Danisan sohbet: `/patient/chat/`
+Uygulama açıldıktan sonra:
+- Danışan sohbet: `/patient/chat/`
 - Hekim sohbet: `/doctor/chat/`
 
-## 4) Duygu analizi varsayilanlari
+## 4) Duygu analizi varsayılanları
 
-`clinicui/settings.py` icinde varsayilanlar:
+`clinicui/settings.py` içinde varsayılanlar:
 
 - `MENTAL_HEALTH_SENTIMENT_BACKEND = savasy`
 - `SAVASY_MODEL_ID = artifacts/sentiment-finetuned-stage2`
 - `SAVASY_NEUTRAL_THRESHOLD = 0.55`
 
-Not: Ortam degiskenleri bu degerleri override eder. Eski bir terminalde model override kaldiysa temizleyin:
+Not: Ortam değişkenleri bu değerleri override eder. Eski bir terminalde model override kaldıysa temizleyin:
 
 ```powershell
 $env:SAVASY_MODEL_ID=$null
 ```
 
-## 5) Degerlendirme (accuracy / f1)
+## 5) Değerlendirme (accuracy / f1)
 
-1000 satirlik eval dosyasi:
+1000 satırlık eval dosyası:
 - `data/sentiment_eval.csv`
 
-Degerlendirme komutu:
+Değerlendirme komutu:
 
 ```bash
 python -m scripts.evaluate_sentiment_backends --csv data/sentiment_eval.csv --compare mock,savasy,current --out artifacts/sentiment_eval_report_base_1000.txt
@@ -63,6 +63,6 @@ Son raporlar:
 
 ## 6) Model boyutu notu
 
-Repo boyutunu korumak icin buyuk agirlik dosyalari `.gitignore` ile dislanmistir (or. `*.safetensors`).
+Repo boyutunu korumak için büyük ağırlık dosyaları `.gitignore` ile dışlanmıştır (ör. `*.safetensors`).
 
-Eger modeli farkli ortamda calistiracaksaniz, `artifacts/sentiment-finetuned-stage2` klasorune ilgili model dosyalarini tekrar koymaniz gerekir.
+Eğer modeli farklı ortamda çalıştıracaksanız, `artifacts/sentiment-finetuned-stage2` klasörüne ilgili model dosyalarını tekrar koymanız gerekir.
