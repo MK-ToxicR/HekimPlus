@@ -1,0 +1,647 @@
+:root{
+  --blue: #0E5AA7;
+  --navy: #0A3B72;
+  --teal: #14C6D3;
+
+  /* NEW: very light mint / turquoise-ish background */
+  --mint: #EAFBF8;
+  --card: #ffffff;
+
+  --text: #0E1A2A;
+  --muted: rgba(20,40,70,0.55);
+  --line: rgba(14,90,167,0.12);
+  --grad: linear-gradient(135deg, rgba(10,59,114,0.95), rgba(14,90,167,0.95), rgba(20,198,211,0.85));
+
+  --danger: #E23D3D;
+  --ok: #0A3B72;
+}
+
+/*
+  Viewport discipline (critical)
+  ------------------------------------------------------------------
+  Demo hedefi: pencere (window) KESİNLİKLE scroll etmesin.
+  Kaydırma gerekiyorsa sadece <main> içinde olsun.
+  Bu, "site aşağı kayık / ortalı değil" hissini ve çözünürlükten
+  bağımsız hatalı hizalanmaları engeller.
+*/
+html, body{ height:100%; margin:0; }
+
+body{
+  color: var(--text);
+  display:flex;
+  flex-direction:column;
+  /* Lock the whole app to the viewport */
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100vh;
+  overflow: hidden;
+}
+
+/* <main> is the ONLY scroll surface */
+main.container-fluid{
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 18px;
+}
+
+/* Center the entire app content horizontally */
+.page-wrap{ width:100%; max-width: 1320px; margin: 0 auto; }
+
+/* Avoid the feeling that auth screens are "pushed down" by the sticky topbar */
+body.auth-page .topbar{ display:none; }
+
+.scroll-y{ overflow:auto; }
+
+/* Auth pages: center the card and avoid creating extra vertical space */
+body.auth-page main.container-fluid{ display:flex; align-items:center; justify-content:center; padding:0 !important; overflow:hidden; }
+/* Login/Register screens also show the footer (KVKK/Terms/Contact shortcuts)
+   but it must not push the centered card out of place. */
+body.auth-page .site-footer{ position: sticky; bottom: 0; z-index: 1030; background: rgba(255,255,255,.94); backdrop-filter: blur(10px); border-top:1px solid var(--line); box-shadow: 0 -8px 24px rgba(15,23,42,.08); }
+body.auth-page main.container-fluid{ padding-bottom: 86px !important; }
+/* Auth pages: ensure inner content is perfectly centered (page-wrap is 100% width by default) */
+body.auth-page .page-wrap{ display:flex; justify-content:center; width:100%; }
+
+/* Footer stays visible and doesn't push the layout down. */
+.site-footer{ flex:0 0 auto; }
+
+.app-bg{
+  background:
+    radial-gradient(circle at 10% 0%, rgba(20,198,211,0.20), transparent 42%),
+    radial-gradient(circle at 90% 10%, rgba(14,90,167,0.12), transparent 46%),
+    var(--mint);
+}
+
+.topbar{
+  flex:0 0 auto;
+  /* Keep the topbar above page content and any transient backdrops
+     so dropdowns never open "behind" the UI. */
+  position: sticky; top: 0; z-index: 2000;
+  border-bottom: 1px solid var(--line);
+  background:
+    radial-gradient(circle at 10% 0%, rgba(14,90,167,0.10), transparent 35%),
+    radial-gradient(circle at 90% 10%, rgba(20,198,211,0.10), transparent 40%),
+    #fff;
+  padding: 10px 0;
+}
+
+.muted{ color: var(--muted); }
+
+.btn-soft{
+  border: 1px solid var(--line) !important;
+  background: rgba(14,90,167,0.04) !important;
+  color: var(--blue) !important;
+  font-weight: 900 !important;
+  border-radius: 14px !important;
+}
+.btn-soft:hover{ background: rgba(14,90,167,0.06) !important; }
+
+.btn-grad{
+  background: var(--grad) !important;
+  border: 0 !important;
+  color: #fff !important;
+  font-weight: 900 !important;
+  border-radius: 14px !important;
+  box-shadow: 0 14px 34px rgba(10,30,60,0.12);
+}
+
+.cardx{
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 18px 50px rgba(10,30,60,0.06);
+  overflow: hidden;
+}
+.cardx-head{
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(135deg, rgba(14,90,167,0.06), rgba(20,198,211,0.04));
+}
+.cardx-body{ padding: 16px; }
+.h-title{ margin: 0; font-weight: 900; font-size: 16px; }
+
+.badgex{
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 900;
+  border: 1px solid var(--line);
+  background: rgba(14,90,167,0.04);
+  color: var(--blue);
+}
+.badgex.ok{
+  background: rgba(20,198,211,0.10);
+  border-color: rgba(20,198,211,0.26);
+  color: var(--navy);
+}
+.badgex.warn{
+  background: rgba(226,61,61,0.10);
+  border-color: rgba(226,61,61,0.22);
+  color: rgba(150,20,20,0.98);
+}
+
+.form-control{
+  border-radius: 14px !important;
+  border-color: var(--line) !important;
+}
+.form-control:focus{
+  border-color: rgba(20,198,211,0.45) !important;
+  box-shadow: 0 0 0 4px rgba(20,198,211,0.12) !important;
+}
+
+.profile-pill{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  border: 1px solid var(--line);
+  background: rgba(14,90,167,0.03);
+  border-radius: 999px;
+  padding: 6px 10px;
+  font-weight: 900;
+}
+.profile-pill::after{ margin-left: 6px; }
+.profile-avatar{
+  width: 34px; height: 34px;
+  border-radius: 12px;
+  display:flex; align-items:center; justify-content:center;
+  border: 1px solid rgba(14,90,167,0.22);
+  background: rgba(14,90,167,0.08);
+  color: var(--navy);
+  font-weight: 900;
+}
+.profile-text{ display:flex; flex-direction:column; align-items:flex-start; line-height:1.05; }
+
+/* Doctor drawer */
+.drawer-btn{
+  width: 42px; height: 42px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: #fff;
+  display:flex; flex-direction:column; justify-content:center; align-items:center;
+  gap:4px;
+}
+.drawer-btn{
+  width: 44px; height: 44px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: #fff;
+  display:flex;
+  flex-direction:column;
+  justify-content:center;
+  align-items:center;
+  gap: 5px;               /* çizgiler arası boşluk */
+  padding: 10px 0;
+}
+
+.drawer-btn span{
+  display:block;
+  width: 22px;            /* daha geniş */
+  height: 3px;            /* daha kalın */
+  background: rgba(10,59,114,0.90);
+  border-radius: 999px;   /* daha premium */
+}
+
+/* Participation KPI */
+.kpi{
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 10px;
+  background: rgba(14,90,167,0.03);
+}
+.kpi .label{ font-weight: 900; font-size: 12px; color: var(--muted); }
+.kpi .value{ font-weight: 900; font-size: 18px; }
+.kpi.danger{ border-color: rgba(226,61,61,0.25); background: rgba(226,61,61,0.06); }
+.kpi.danger .value{ color: var(--danger); }
+.kpi.okay .value{ color: var(--ok); }
+
+
+/* Icon buttons (top-right) */
+.icon-btn{
+  color: var(--ink);
+
+  width: 42px; height: 42px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: #fff;
+  display:flex; align-items:center; justify-content:center;
+  box-shadow: 0 10px 24px rgba(10,30,60,0.05);
+}
+.icon-btn:hover{ background: rgba(14,90,167,0.04); }
+.icon-btn svg{ width: 18px; height: 18px; opacity: 0.9; }
+
+/* Notification badge */
+.notif-wrap{ position: relative; }
+.notif-badge{
+  position:absolute;
+  top: -6px; right: -6px;
+  width: 20px; height: 20px;
+  border-radius: 999px;
+  background: #F5C542; /* yellow */
+  color: #1b1b1b;
+  font-weight: 900;
+  font-size: 12px;
+  display:flex; align-items:center; justify-content:center;
+  border: 2px solid #fff;
+}
+
+/* Notification dropdown: slide + fade */
+.notif-menu{
+  opacity: 0;
+  transform: translateY(-8px);
+  transition: opacity .18s ease, transform .18s ease;
+}
+.notif-menu.show{ opacity: 1; transform: translateY(0); }
+.notif-menu.anim-in{ animation: notifIn .22s ease; }
+@keyframes notifIn{
+  from{ opacity:0; transform: translateY(-10px); }
+  to{ opacity:1; transform: translateY(0); }
+}
+
+.notif-item.is-read{ opacity: .55; }
+
+/* ---------------------------------------------------------------------
+   Dropdown stacking fix (critical)
+   In some flows a stray Bootstrap backdrop (modal/offcanvas) may remain
+   for a frame and sit above the page (z-index 1040/1050). If dropdown
+   menus use the default z-index (1000), they appear "behind" the UI and
+   become unclickable.
+   Force dropdown menus just above backdrops, but still below modal content.
+------------------------------------------------------------------------ */
+.topbar .dropdown-menu,
+.topbar .dropdown-menu.show,
+.notif-menu,
+.notif-menu.show,
+.dropdown-menu{
+  z-index: 99999 !important;
+}
+
+/* --- Global rounding pass (demo UI polish) --- */
+/* Bootstrap components we use frequently */
+.btn,
+button,
+input,
+textarea,
+select,
+.form-select,
+.input-group-text,
+.dropdown-menu,
+.offcanvas,
+.offcanvas-header,
+.offcanvas-body,
+.modal-content,
+.list-group-item,
+.nav-pills .nav-link,
+.nav-tabs .nav-link,
+.alert,
+.badge,
+.btn-close{
+  border-radius: 18px !important;
+}
+
+/* Keep pill styles as pills */
+.badgex,
+.profile-pill,
+.notif-badge{
+  border-radius: 999px !important;
+}
+
+/* Small icon-only buttons look better slightly tighter */
+.icon-btn,
+.drawer-btn,
+.profile-avatar{
+  border-radius: 16px !important;
+}
+
+/* Fix hamburger: ensure 3 lines visible */
+.drawer-btn{ padding: 6px 0; }
+.drawer-btn span{
+  width: 20px;
+  height: 3px;
+}
+
+/* Bigger avatars for record page */
+.avatar-photo{
+  width: 76px; height: 76px;
+  border-radius: 22px;
+  object-fit: cover;
+  border: 1px solid rgba(14,90,167,0.22);
+  background: rgba(14,90,167,0.08);
+}
+.stack-avatars{
+  height: 520px;
+  justify-content: space-between;
+}
+
+/* Record timer next to mic */
+.rec-inline{
+  min-width: 66px;
+  text-align: center;
+  font-weight: 900;
+  color: rgba(20,40,70,0.72);
+  border: 1px solid var(--line);
+  background: rgba(14,90,167,0.04);
+  border-radius: 14px;
+  padding: 0 10px;
+  height: 44px;
+  display:flex; align-items:center; justify-content:center;
+}
+
+.icon-btn svg{ stroke: currentColor; }
+
+/* --- Icon visibility hard-fix --- */
+.icon-btn{ color:#0b1f33 !important; }
+.icon-btn svg{ display:block !important; stroke: currentColor !important; fill:none !important; }
+
+/* Emoji icons inside icon-btn */
+.icon-btn span{ display:inline-flex; align-items:center; justify-content:center; }
+
+/* Segmented role switch */
+.segmented{
+  display:flex;
+  padding:6px;
+  border:1px solid var(--line);
+  border-radius:16px;
+  background: rgba(255,255,255,0.65);
+  gap:6px;
+}
+.seg-btn{
+  flex:1;
+  border:0;
+  background: transparent;
+  padding:10px 12px;
+  border-radius:12px;
+  font-weight:1000;
+  color: var(--ink);
+}
+.seg-btn.active{
+  background: rgba(20,198,211,0.18);
+  box-shadow: 0 10px 22px rgba(0,0,0,0.06);
+}
+
+/* Theme variants (body[data-theme])
+   Demo focus: clear mood-driven palettes for clinical UI showcases.
+*/
+body[data-theme="main"]{ }
+
+/* White: bright white background, black details */
+body[data-theme="white"]{
+  --mint: #ffffff;
+  --bg: #ffffff;
+  --card: #ffffff;
+  --text: #050505;
+  --ink: #050505;
+  --muted: rgba(0,0,0,0.58);
+  --line: rgba(0,0,0,0.14);
+  --blue: #000000;
+  --navy: #000000;
+  --teal: #111111;
+  --grad: linear-gradient(135deg, rgba(0,0,0,0.92), rgba(0,0,0,0.92));
+}
+
+/* Black: YouTube-like dark background, green details */
+body[data-theme="black"]{
+  --mint: #0f0f0f;
+  --bg: #0f0f0f;
+  --card: #171717;
+  --text: #dfffe1;
+  --ink: #dfffe1;
+  --muted: rgba(223,255,225,0.62);
+  --line: rgba(35,197,82,0.22);
+  --blue: #23c552;
+  --navy: #23c552;
+  --teal: #23c552;
+  --grad: linear-gradient(135deg, rgba(35,197,82,0.85), rgba(35,197,82,0.55));
+}
+
+/* Green: strong green background, balanced neutrals */
+body[data-theme="green"]{
+  --mint: #0f7a3c;
+  --bg: #0f7a3c;
+  --card: rgba(255,255,255,0.14);
+  --text: #f2fff7;
+  --ink: #f2fff7;
+  --muted: rgba(242,255,247,0.68);
+  --line: rgba(242,255,247,0.22);
+  --blue: #eafff2;
+  --navy: #eafff2;
+  --teal: #bff2d1;
+  --grad: linear-gradient(135deg, rgba(0,0,0,0.30), rgba(255,255,255,0.16));
+}
+
+/* Navy: deep blue focus mode */
+body[data-theme="navy"]{
+  --mint: #061b33;
+  --bg: #061b33;
+  --card: rgba(255,255,255,0.10);
+  --ink: #eaf3ff;
+  --text: #eaf3ff;
+  --muted: rgba(234,243,255,0.65);
+  --line: rgba(234,243,255,0.18);
+}
+
+/* Light gray: neutral clinic desktop */
+body[data-theme="lightgray"]{
+  --mint: #f3f5f7;
+  --bg: #f3f5f7;
+  --card: #ffffff;
+  --ink: #0b1f33;
+  --text: #0b1f33;
+  --muted: rgba(11,31,51,0.55);
+  --line: rgba(11,31,51,0.12);
+}
+
+/* Calm: soft blue = calm mood */
+body[data-theme="calm"]{
+  --mint: #eef6ff;
+  --bg: #eef6ff;
+  --card: #ffffff;
+  --ink: #0b1f33;
+  --text: #0b1f33;
+  --muted: rgba(11,31,51,0.55);
+  --line: rgba(11,31,51,0.12);
+  --blue: #2b6cb0;
+  --teal: #2bb3c0;
+}
+
+/* Sunset: warm & energetic */
+body[data-theme="sunset"]{
+  --mint: #fff1ea;
+  --bg: #fff1ea;
+  --card: #ffffff;
+  --ink: #2a1a12;
+  --text: #2a1a12;
+  --muted: rgba(42,26,18,0.55);
+  --line: rgba(42,26,18,0.12);
+  --blue: #e05a3a;
+  --navy: #a63a28;
+  --teal: #f3a44a;
+  --grad: linear-gradient(135deg, rgba(224,90,58,0.92), rgba(243,164,74,0.88));
+}
+
+/* Lavender: reflective */
+body[data-theme="lavender"]{
+  --mint: #f6f0ff;
+  --bg: #f6f0ff;
+  --card: #ffffff;
+  --ink: #1d1630;
+  --text: #1d1630;
+  --muted: rgba(29,22,48,0.55);
+  --line: rgba(29,22,48,0.12);
+  --blue: #6b46c1;
+  --teal: #9f7aea;
+}
+
+/* Forest: grounded */
+body[data-theme="forest"]{
+  --mint: #0f2a1b;
+  --bg: #0f2a1b;
+  --card: rgba(255,255,255,0.10);
+  --ink: #eafff0;
+  --text: #eafff0;
+  --muted: rgba(234,255,240,0.65);
+  --line: rgba(234,255,240,0.18);
+  --blue: #34d399;
+  --navy: #34d399;
+  --teal: #34d399;
+}
+
+/* Rose: gentle */
+body[data-theme="rose"]{
+  --mint: #fff0f4;
+  --bg: #fff0f4;
+  --card: #ffffff;
+  --ink: #2a0e18;
+  --text: #2a0e18;
+  --muted: rgba(42,14,24,0.55);
+  --line: rgba(42,14,24,0.12);
+  --blue: #d53f8c;
+  --teal: #f687b3;
+}
+
+
+/* Extra mood themes (demo) */
+body[data-theme="aqua"]{
+  --mint:#e8fffb; --bg:#e8fffb; --card:#ffffff;
+  --ink:#06221f; --text:#06221f; --muted:rgba(6,34,31,0.55); --line:rgba(6,34,31,0.12);
+  --blue:#0ea5a8; --teal:#0ea5a8; --grad: linear-gradient(135deg, rgba(14,165,168,0.92), rgba(34,211,238,0.88));
+}
+body[data-theme="zen"]{
+  --mint:#fbf7ef; --bg:#fbf7ef; --card:#ffffff;
+  --ink:#2a2316; --text:#2a2316; --muted:rgba(42,35,22,0.55); --line:rgba(42,35,22,0.12);
+  --blue:#9a6b2f; --teal:#c7a36a;
+}
+body[data-theme="midnight"]{
+  --mint:#0a0714; --bg:#0a0714; --card:rgba(255,255,255,0.10);
+  --ink:#efeaff; --text:#efeaff; --muted:rgba(239,234,255,0.65); --line:rgba(239,234,255,0.18);
+  --blue:#a78bfa; --teal:#a78bfa; --grad: linear-gradient(135deg, rgba(167,139,250,0.70), rgba(99,102,241,0.55));
+}
+body[data-theme="energy"]{
+  --mint:#fff6e9; --bg:#fff6e9; --card:#ffffff;
+  --ink:#2a1a08; --text:#2a1a08; --muted:rgba(42,26,8,0.55); --line:rgba(42,26,8,0.12);
+  --blue:#f97316; --teal:#fb923c; --grad: linear-gradient(135deg, rgba(249,115,22,0.92), rgba(251,146,60,0.88));
+}
+body[data-theme="focus"]{
+  --mint:#061427; --bg:#061427; --card:rgba(255,255,255,0.10);
+  --ink:#eaf3ff; --text:#eaf3ff; --muted:rgba(234,243,255,0.65); --line:rgba(234,243,255,0.18);
+  --blue:#38bdf8; --teal:#38bdf8;
+}
+
+/* KPI as button */
+.kpi-btn{ cursor:pointer; border:none; text-align:left; }
+.kpi-btn:focus{ outline:none; box-shadow: 0 0 0 4px rgba(14,90,167,0.14); }
+
+/* Live support floating button */
+.live-support-btn{
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  width: 54px;
+  height: 54px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  box-shadow: 0 18px 44px rgba(0,0,0,0.18);
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  z-index: 1080;
+  transition: transform .18s ease, opacity .18s ease;
+}
+.live-support-btn:hover{ transform: translateY(-2px) scale(1.02); }
+
+
+/* Topbar centered brand (do not override stacking) */
+.topbar{position:sticky; top:0; z-index:2000;}
+.topbar .container-fluid{position:relative;}
+.topbar-center{position:absolute; left:50%; transform:translateX(-50%); display:flex; align-items:center; justify-content:center; pointer-events:none;}
+/* Allow clicking the centered logo (container stays non-interactive) */
+.topbar-center .logo-link{ pointer-events:auto; }
+.topbar-logo{height:28px; width:auto; border-radius:10px; opacity:0.95;}
+@media (max-width: 420px){ .topbar-logo{height:24px;} }
+
+
+/* Subtle background watermark (must NEVER sit above Bootstrap modals/offcanvas) */
+.app-bg{position:relative; min-height:100%;}
+.app-bg::before{content:''; position:fixed; inset:0; background:url('/static/img/hekim_plus_logo.png') center/420px no-repeat; opacity:0.06; pointer-events:none; z-index:-1; filter:grayscale(1);}
+/* Important: do NOT set a low z-index on <nav>, otherwise dropdowns can render behind <main> */
+.app-bg nav{position:relative; z-index:1035;}
+.app-bg main, .app-bg footer{position:relative; z-index:1;}
+
+/* Ensure popovers/modals always on top */
+.modal{z-index:11000 !important;}
+.modal-backdrop{z-index:10900 !important;}
+
+/* Footer contrast per theme */
+body[data-theme="black"] .site-footer{background: rgba(0,0,0,0.45); box-shadow: 0 -10px 30px rgba(0,0,0,0.35);} 
+body[data-theme="navy"] .site-footer{background: rgba(5,12,32,0.55); box-shadow: 0 -10px 30px rgba(0,0,0,0.25);} 
+body[data-theme="forest"] .site-footer{background: rgba(7,20,14,0.45);} 
+body[data-theme="mint"] .site-footer{background: rgba(255,255,255,0.28);} 
+
+
+/* Ensure footer is readable across themes */
+.site-footer{ background: var(--panel) !important; }
+
+
+.site-footer{ position: sticky !important; bottom: 0; z-index: 1030; background: rgba(255,255,255,.96) !important; backdrop-filter: blur(10px); border-top:1px solid var(--line); box-shadow: 0 -8px 24px rgba(15,23,42,.08); }
+body[data-theme="black"] .site-footer{ background: rgba(11,15,23,.96) !important; }
+body[data-theme="navy"] .site-footer{ background: rgba(7,14,30,.96) !important; }
+
+
+/* Final footer hardening */
+:root{ --footer-safe-space: 124px; }
+main{ padding-bottom: var(--footer-safe-space); }
+.site-footer{
+  position: fixed !important;
+  left: 0; right: 0; bottom: 0;
+  z-index: 1045;
+  margin-top: 0 !important;
+  padding: 12px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+  background: transparent !important;
+  border-top: 0 !important;
+  box-shadow: none !important;
+}
+.footer-inner{
+  max-width: 1280px;
+  background: linear-gradient(180deg, rgba(255,255,255,0.97), rgba(244,247,251,0.98)) !important;
+  border: 1px solid rgba(15,23,42,0.08) !important;
+  box-shadow: 0 14px 38px rgba(15,23,42,0.14) !important;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+body[data-theme="black"] .footer-inner,
+body[data-theme="navy"] .footer-inner,
+body[data-theme="midnight"] .footer-inner{
+  background: linear-gradient(180deg, rgba(12,18,29,0.96), rgba(8,12,22,0.98)) !important;
+  border-color: rgba(255,255,255,0.08) !important;
+  box-shadow: 0 14px 38px rgba(0,0,0,0.38) !important;
+}
+body[data-theme="black"] .footer-link,
+body[data-theme="navy"] .footer-link,
+body[data-theme="midnight"] .footer-link{
+  border-color: rgba(255,255,255,0.12);
+  background: rgba(255,255,255,0.04);
+}

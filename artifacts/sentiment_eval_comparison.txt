@@ -1,0 +1,11 @@
+Comparison on `data/sentiment_eval.csv` (45 rows)
+
+model                        accuracy   f1_macro   avg_confidence
+------------------------------------------------------------------
+mock-keyword-v4              0.6444     0.6612     0.7423
+savasy/base                  0.5111     0.4269     0.9240
+savasy/fine-tuned-stage2     0.8000     0.7992     0.8568
+
+Source reports:
+- artifacts/sentiment_eval_report_base_full.txt
+- artifacts/sentiment_eval_report_stage2_full.txt

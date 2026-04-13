@@ -1,0 +1,209 @@
+{% extends "base.html" %}
+{% block title %}Kayıt Ol • Hekim+{% endblock %}
+{% block body_class %}auth-page{% endblock %}
+
+{% block left_nav %}
+<a class="btn btn-soft btn-sm" href="/login/?role={{ role }}">Geri</a>
+{% endblock %}
+
+{% block content %}
+<div style="width:100%; max-width:820px; padding:0 16px;">
+      <div class="cardx" style="border-radius:22px;">
+        <div class="cardx-body p-4 p-md-5">
+
+          <div class="d-flex align-items-center justify-content-between mb-3">
+            <div>
+              <div class="muted" style="font-weight:900; font-size:12px;">Hekim+ Demo</div>
+              <div style="font-weight:900; font-size:20px;">Kayıt Ol</div>
+            </div>
+            <span class="badgex ok" id="roleBadge">{% if role == "doctor" %}Hekim{% else %}Danışan{% endif %}</span>
+          </div>
+
+          {% if error %}
+            <div class="alert alert-danger" style="border-radius:16px;">{{ error }}</div>
+          {% endif %}
+
+          <div class="segmented mb-3">
+            <button class="seg-btn {% if role == 'doctor' %}active{% endif %}" type="button" data-role="doctor">Hekim</button>
+            <button class="seg-btn {% if role == 'patient' %}active{% endif %}" type="button" data-role="patient">Danışan</button>
+          </div>
+
+          <form method="post" action="/register/">
+            {% csrf_token %}
+            <input type="hidden" name="role" id="roleField" value="{{ role }}">
+
+            <div class="mb-3">
+              <label class="form-label" style="font-weight:900;">Kullanıcı Adı / Mail</label>
+              <input class="form-control" name="username" value="{{ v.username|default:'' }}" placeholder="ornek@mail.com" required>
+            </div>
+
+            <div class="mb-3">
+              <label class="form-label" style="font-weight:900;">Ad Soyad</label>
+              <input class="form-control" name="full_name" value="{{ v.full_name|default:'' }}" placeholder="Ad Soyad" required>
+            </div>
+
+            <div class="mb-3">
+              <label class="form-label" style="font-weight:900;">Şifre</label>
+              <input class="form-control" type="password" name="password" value="" placeholder="••••••••" required>
+            </div>
+
+            <div class="mb-3">
+              <label class="form-label" style="font-weight:900;">Telefon</label>
+              <input class="form-control" name="phone" value="{{ v.phone|default:'' }}" placeholder="+90 5xx xxx xx xx">
+              <div class="muted mt-1" style="font-size:12px;">Telefon, doğrulama ekranında maskeli gösterilir.</div>
+            </div>
+
+            <div id="doctorExtras" style="{% if role != 'doctor' %}display:none;{% endif %}">
+              <div class="mb-3">
+                <label class="form-label" style="font-weight:900;">Klinik Kodu</label>
+                <input class="form-control" name="clinic_code" value="{{ v.clinic_code|default:'' }}" placeholder="BU-CLINIC">
+                <div class="muted mt-1" style="font-size:12px;">Demo kodu: BU-CLINIC</div>
+              </div>
+            </div>
+
+            <div id="patientExtras" style="{% if role != 'patient' %}display:none;{% endif %}">
+              <div class="mb-3">
+                <label class="form-label" style="font-weight:900;">Hekim İsmi</label>
+                <select class="form-select" name="doctor_name">
+                  <option value="">Seçiniz...</option>
+                  {% for d in demo_doctors %}
+                    <option value="{{ d }}" {% if v.doctor_name == d %}selected{% endif %}>{{ d }}</option>
+                  {% endfor %}
+                </select>
+                <div class="muted mt-1" style="font-size:12px;">Demo: kayıt oluşturulur ve hekim onayı bekler.</div>
+              </div>
+            </div>
+
+            <div class="mb-3">
+              <div class="muted" style="font-weight:900; line-height:1.25;">
+                Kayıt için <span style="color:var(--fg)">Açık Rıza Metni</span> ve <span style="color:var(--fg)">KVKK Aydınlatma Metni</span>’ni görüntüleyip onaylamanız gerekir.
+              </div>
+              <div class="d-flex flex-wrap gap-2 mt-2">
+                <a href="#" id="openConsent" class="btn btn-soft btn-sm" style="border-radius:999px; font-weight:1000;">Açık Rıza Metni</a>
+                <a href="#" id="openKvkk" class="btn btn-soft btn-sm" style="border-radius:999px; font-weight:1000;">KVKK Aydınlatma</a>
+              </div>
+
+              <div style="display:grid; gap:10px;">
+                  <label class="d-flex gap-2 align-items-start" style="user-select:none;">
+                    <input type="checkbox" id="consentAck" name="consent_ack" disabled>
+                    <span class="muted" style="font-weight:1000; line-height:1.2;">Açık Rıza Metni’ni okudum, anladım ve onaylıyorum.</span>
+                  </label>
+                  <label class="d-flex gap-2 align-items-start" style="user-select:none;">
+                    <input type="checkbox" id="kvkkAck" name="kvkk_ack" disabled>
+                    <span class="muted" style="font-weight:1000; line-height:1.2;">KVKK Aydınlatma Metni’ni okudum, anladım ve onaylıyorum.</span>
+                  </label>
+                  <div class="muted" id="readState" style="font-size:12px; font-weight:1000;">Önce iki metni de görüntüleyin…</div>
+                </div>
+            </div>
+
+            <button class="btn btn-grad w-100" type="submit" id="registerBtn">Kaydı Oluştur</button>
+
+            <div class="muted text-center mt-3" style="font-size:12px;">
+              Zaten hesabın var mı? <a href="/login/?role={{ role }}" style="font-weight:900;">Giriş yap</a>
+            </div>
+          </form>
+
+        </div>
+      </div>
+</div>
+
+<script>
+(function(){
+  const roleField = document.getElementById("roleField");
+  const doctorExtras = document.getElementById("doctorExtras");
+  const patientExtras = document.getElementById("patientExtras");
+  const roleBadge = document.getElementById("roleBadge");
+  document.querySelectorAll(".seg-btn").forEach(btn=>{
+    btn.addEventListener("click", ()=>{
+      document.querySelectorAll(".seg-btn").forEach(b=>b.classList.remove("active"));
+      btn.classList.add("active");
+      const role = btn.getAttribute("data-role");
+      roleField.value = role;
+      doctorExtras.style.display = (role === "doctor") ? "block" : "none";
+      patientExtras.style.display = (role === "patient") ? "block" : "none";
+      roleBadge.textContent = (role === "doctor") ? "Hekim" : "Danışan";
+    });
+  });
+
+  // Consent gating: two independent checkboxes, enabled only after their texts are opened
+  const openConsent = document.getElementById("openConsent");
+  const openKvkk = document.getElementById("openKvkk");
+  const consentAck = document.getElementById("consentAck");
+  const kvkkAck = document.getElementById("kvkkAck");
+  const readState = document.getElementById("readState");
+
+  // storage-safe read flags
+  window.__hpReads = window.__hpReads || {};
+  const markRead = (key)=>{
+    window.__hpReads[key] = true;
+    try{ sessionStorage.setItem(key, "1"); }catch(e){}
+    try{ localStorage.setItem(key, "1"); }catch(e){}
+  };
+  const isRead = (key)=>{
+    if(window.__hpReads[key]) return true;
+    try{ if(sessionStorage.getItem(key) === "1") return true; }catch(e){}
+    try{ if(localStorage.getItem(key) === "1") return true; }catch(e){}
+    return false;
+  };
+
+  function refreshConsentUI(){
+    const c = isRead("hekimplus_read_consent");
+    const k = isRead("hekimplus_read_kvkk");
+    if(consentAck) consentAck.disabled = !c;
+    if(kvkkAck) kvkkAck.disabled = !k;
+
+    if(readState){
+      if(c && k) readState.textContent = "Metinler görüntülendi ✅ Şimdi iki onayı da işaretleyin.";
+      else if(c && !k) readState.textContent = "KVKK Aydınlatma Metni’ni görüntüleyin…";
+      else if(!c && k) readState.textContent = "Açık Rıza Metni’ni görüntüleyin…";
+      else readState.textContent = "Önce iki metni de görüntüleyin…";
+    }
+  }
+  refreshConsentUI();
+
+  if(openConsent){
+    openConsent.addEventListener("click", (e)=>{
+      e.preventDefault();
+      window.__openModal && window.__openModal("consentModal");
+      // deterministic enable even if modal events are not available
+      setTimeout(()=>{ try{ markRead("hekimplus_read_consent"); refreshConsentUI(); }catch(_){} }, 150);
+    });
+  }
+  if(openKvkk){
+    openKvkk.addEventListener("click", (e)=>{
+      e.preventDefault();
+      window.__openModal && window.__openModal("kvkkModal");
+      setTimeout(()=>{ try{ markRead("hekimplus_read_kvkk"); refreshConsentUI(); }catch(_){} }, 150);
+    });
+  }
+
+  const consentModal = document.getElementById("consentModal");
+  if(consentModal){
+    consentModal.addEventListener("shown.bs.modal", ()=>{ markRead("hekimplus_read_consent"); refreshConsentUI(); });
+  }
+  const kvkkModal = document.getElementById("kvkkModal");
+  if(kvkkModal){
+    kvkkModal.addEventListener("shown.bs.modal", ()=>{ markRead("hekimplus_read_kvkk"); refreshConsentUI(); });
+  }
+
+  const registerBtn = document.getElementById("registerBtn");
+  if(registerBtn){
+    registerBtn.addEventListener("click", (e)=>{
+      refreshConsentUI();
+      const c = isRead("hekimplus_read_consent");
+      const k = isRead("hekimplus_read_kvkk");
+      if(!c || !k){
+        e.preventDefault();
+        window.__toast && window.__toast("Kayıt için önce Açık Rıza ve KVKK metinlerini görüntüleyin.", "warn");
+        return;
+      }
+      if(!consentAck?.checked || !kvkkAck?.checked){
+        e.preventDefault();
+        window.__toast && window.__toast("Kayıt için iki onayı da işaretlemeniz gerekir.", "warn");
+        return;
+      }
+    });
+  }
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,87 @@
+{
+  "users": {
+    "doctors": [
+      {
+        "id": "doctor_7d04629876",
+        "username": "mehmet.dikmen",
+        "full_name": "Mehmet Dikmen",
+        "clinic_code": "BU-CLINIC",
+        "title": "",
+        "specialty": "Psikolojik Danışmanlık",
+        "phone": "+905321112742",
+        "created_at": 1776042738,
+        "created_at_iso": "2026-04-13 01:12:18"
+      },
+      {
+        "id": "doctor_133b75c58b",
+        "username": "emre.sumer",
+        "full_name": "Emre Sümer",
+        "clinic_code": "BU-CLINIC",
+        "title": "",
+        "specialty": "Psikolojik Danışmanlık",
+        "phone": "+905321112742",
+        "created_at": 1776042738,
+        "created_at_iso": "2026-04-13 01:12:18"
+      },
+      {
+        "id": "doctor_ebc499b4b4",
+        "username": "cagatay.erdas",
+        "full_name": "Çağatay Berke Erdaş",
+        "clinic_code": "BU-CLINIC",
+        "title": "",
+        "specialty": "Psikolojik Danışmanlık",
+        "phone": "+905321112742",
+        "created_at": 1776042738,
+        "created_at_iso": "2026-04-13 01:12:18"
+      }
+    ],
+    "patients": [
+      {
+        "id": "patient_451efb49bb",
+        "username": "demo.danisan",
+        "full_name": "Ayşe Yılmaz",
+        "doctor_id": "doctor_7d04629876",
+        "doctor_name": "Mehmet Dikmen",
+        "phone": "+905321112742",
+        "approved": true,
+        "created_at": 1775953376,
+        "created_at_iso": "2026-04-12 00:22:56"
+      },
+      {
+        "id": "patient_451efb49bb",
+        "username": "demo.danisan",
+        "full_name": "Ayşe Yılmaz",
+        "doctor_id": "doctor_7d04629876",
+        "doctor_name": "Mehmet Dikmen",
+        "phone": "+905321112742",
+        "approved": false,
+        "created_at": 1735470000,
+        "created_at_iso": "2024-12-29 11:00:00"
+      },
+      {
+        "id": "patient_2a5b378db1",
+        "username": "ayse.pending",
+        "full_name": "Ayşe Yılmaz (Onay Bekliyor)",
+        "doctor_id": "doctor_7d04629876",
+        "doctor_name": "Mehmet Dikmen",
+        "phone": "+905321112742",
+        "approved": false,
+        "created_at": 1775953376,
+        "created_at_iso": "2026-04-12 00:22:56"
+      }
+    ]
+  },
+  "patient_invites": [],
+  "password_reset_tokens": [],
+  "diary_entries": [],
+  "analyses": [],
+  "notifications": [],
+  "ai_chats": [],
+  "meta": {
+    "version": 1,
+    "updated_at": 1776042738,
+    "runtime_source": false,
+    "status": "legacy-import-only",
+    "note": "Runtime source of truth is PostgreSQL/ORM."
+  }
+}

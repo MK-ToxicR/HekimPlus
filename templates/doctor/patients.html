@@ -1,0 +1,410 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Doktor Paneli • Danışanlar{% endblock %}
+
+{% block left_nav %}
+<button class="drawer-btn" type="button" data-bs-toggle="offcanvas" data-bs-target="#patientDrawer" aria-controls="patientDrawer">☰</button>
+<span class="muted" style="font-weight:900;">Hekim+</span>
+{% endblock %}
+
+{% block content %}
+{{ patient_theme_map|json_script:"ptm" }}
+{{ live_records|json_script:"liveRecords" }}
+{{ doctor_patients_seed|json_script:"doctorPatientsSeed" }}
+
+<div class="row g-3">
+  <div class="col-12 col-xl-8">
+    <div class="cardx">
+      <div class="cardx-head d-flex align-items-center justify-content-between">
+        <div>
+          <h3 class="h-title">Danışan Özeti</h3>
+          <div class="muted">Listeden seçince mini kartlar burada açılır</div>
+        </div>
+        <div class="d-flex gap-2">
+          <button class="btn btn-soft btn-sm" type="button" data-bs-toggle="modal" data-bs-target="#modalFilter">Filtre</button>
+          <button class="btn btn-grad btn-sm" type="button" data-bs-toggle="modal" data-bs-target="#modalWeeklyReport">Haftalık Rapor</button>
+        </div>
+      </div>
+
+      <div class="cardx-body">
+        <div id="patientDetail" class="patient-detail">
+          <!-- populated by JS -->
+        </div>
+
+        <div class="mt-3 p-3" style="border:1px solid var(--line); border-radius:16px;">
+          <div class="muted" style="font-weight:900; font-size:12px;">NOT</div>
+          <div class="muted" style="font-size:13px;">Bu ekran günlük kayıt, analiz ve tema verilerini canlı olarak gösterir.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  
+  <div class="col-12 col-xl-4">
+    <div class="cardx">
+      <div class="cardx-head d-flex align-items-center justify-content-between">
+        <div>
+          <h3 class="h-title">Klinik Özet</h3>
+          <div class="muted">Bugün / Bu hafta</div>
+        </div>
+        <span class="badgex ok">Live</span>
+      </div>
+      <div class="cardx-body">
+        <div class="row g-2">
+          <div class="col-6">
+            <button class="kpi kpi-btn" type="button" data-bs-toggle="modal" data-bs-target="#modalTotal">
+              <div class="label">Toplam</div>
+              <div class="value" id="kpiTotalValue">0</div>
+              <div class="muted" style="font-size:12px; font-weight:800;">Danışan</div>
+            </button>
+          </div>
+          <div class="col-6">
+            <button class="kpi kpi-btn" type="button" data-bs-toggle="modal" data-bs-target="#modalAlerts">
+              <div class="label">Uyarı</div>
+              <div class="value" id="kpiAlertValue">0</div>
+              <div class="muted" style="font-size:12px; font-weight:800;">Sinyal</div>
+            </button>
+          </div>
+          <div class="col-12">
+            <button class="kpi danger kpi-btn" id="kpiParticipation" type="button" data-bs-toggle="modal" data-bs-target="#modalParticipation">
+              <div class="label">Katılım</div>
+              <div class="value" id="kpiParticipationValue">0/0 • %0</div>
+              <div class="muted" style="font-size:12px; font-weight:800;">Danışan Katılımı</div>
+            </button>
+          </div>
+          <div class="col-12">
+            <button class="kpi kpi-btn" type="button" data-bs-toggle="modal" data-bs-target="#modalDurations">
+              <div class="label">Süre</div>
+              <div class="value" id="kpiDurationValue">0 sn</div>
+              <div class="muted" style="font-size:12px; font-weight:800;">Ortalama kayıt</div>
+            </button>
+          </div>
+        </div>
+
+        <div class="d-grid gap-2 mt-3">
+          <button class="btn btn-grad" type="button" data-bs-toggle="modal" data-bs-target="#modalWeeklyReport">Haftalık Rapor</button>
+          <button class="btn btn-soft" type="button" data-bs-toggle="modal" data-bs-target="#modalClinicSettings">Klinik Ayarları</button>
+        </div>
+
+        <div class="mt-3 p-3" style="border:1px solid var(--line); border-radius:16px; background: rgba(14,90,167,0.03);">
+            <div class="muted" style="font-weight:900; font-size:12px;">Son 7 Gün Stres Grafiği</div>
+            <div style="height:180px; margin-top:8px;"><canvas id="stressQuickChart"></canvas></div>
+          </div>
+
+          <div class="mt-3 p-3" style="border:1px solid var(--line); border-radius:16px; background: rgba(14,90,167,0.03);">
+          <div class="muted" style="font-weight:900; font-size:12px;">Kısa Öneri</div>
+          <div class="muted" style="font-size:13px;" id="clinicRecommendationText">Yeterli veri oluştuğunda öneriler burada güncellenir.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- Drawer / Patient list -->
+
+<div class="offcanvas offcanvas-start" tabindex="-1" id="patientDrawer" aria-labelledby="patientDrawerLabel">
+  <div class="offcanvas-header">
+    <h5 class="offcanvas-title" id="patientDrawerLabel" style="font-weight:900;">Menü</h5>
+    <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+  </div>
+  <div class="offcanvas-body">
+    <ul class="nav nav-pills mb-3" role="tablist">
+      <li class="nav-item" role="presentation">
+        <button class="nav-link active" data-bs-toggle="pill" data-bs-target="#pd-menu" type="button" role="tab">Sekmeler</button>
+      </li>
+      <li class="nav-item" role="presentation">
+        <button class="nav-link" data-bs-toggle="pill" data-bs-target="#pd-patients" type="button" role="tab">Danışanlar</button>
+      </li>
+    </ul>
+    <div class="tab-content">
+      <div class="tab-pane fade show active" id="pd-menu" role="tabpanel">
+        <a class="btn btn-soft w-100 mb-2" href="/doctor/patients/">Doktor Paneli</a>
+        <a class="btn btn-soft w-100 mb-2" href="/doctor/chat/">Sohbet</a>
+        <div class="muted mt-2" style="font-size:12px; font-weight:800;">Seçili danışan kartlarını görmek için "Danışanlar" sekmesine geç.</div>
+      </div>
+      <div class="tab-pane fade" id="pd-patients" role="tabpanel">
+    <input id="patientSearch" class="form-control mb-3" placeholder="Danışan ara..." />
+    <div id="patientList" class="list-group"></div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block body_extra %}
+
+<!-- Charts.js: used in Haftalık Rapor modal. If offline, show graceful fallback. -->
+<script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+
+<!-- Modals -->
+<div class="modal fade" id="modalPatientDetail" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-lg">
+    <div class="modal-content" style="border-radius:22px;">
+      <div class="modal-header">
+        <div>
+          <h5 class="modal-title" style="font-weight:900;" id="mpdTitle">Danışan Detayı</h5>
+          <div class="muted" style="font-size:13px;" id="mpdSub">Danışan detay kartı.</div>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body" id="mpdBody"></div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" type="button" id="btnSessionPrep" onclick="openSessionPrep()">Seans Hazırlığı</button>
+        <button class="btn btn-soft" type="button" data-bs-dismiss="modal">Kapat</button>
+        </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="modalSessionPrep" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-lg">
+    <div class="modal-content" style="border-radius:22px;">
+      <div class="modal-header">
+        <div>
+          <h5 class="modal-title" style="font-weight:900;" id="mspTitle">Seans Hazırlığı</h5>
+          <div class="muted" style="font-size:13px;" id="mspSub">Erken uyarı sinyallerine göre önerilen gündem ve kontrol listesi.</div>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body" id="mspBody"></div>
+      <div class="modal-footer">
+        <button class="btn btn-soft" type="button" data-bs-dismiss="modal">Kapat</button>
+        <button class="btn btn-primary" type="button" onclick="markSessionPlanned()">Seans Planlandı</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="modalTotal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content" style="border-radius:22px;">
+      <div class="modal-header">
+        <h5 class="modal-title" id="modalTotalTitle" style="font-weight:900;">Toplam Danışan (0)</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="muted" style="font-size:13px;">Klinikte kayıtlı danışan listesi.</div>
+        <div class="mt-2" id="totalList" style="display:grid; gap:8px;"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="modalAlerts" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content" style="border-radius:22px;">
+      <div class="modal-header">
+        <h5 class="modal-title" id="modalAlertsTitle" style="font-weight:900;">Uyarılar (0)</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="muted" style="font-size:13px;">Takip önceliği taşıyan sinyaller.</div>
+        <div class="mt-2" id="alertList" style="display:grid; gap:10px;"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="modalParticipation" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content" style="border-radius:22px;">
+      <div class="modal-header">
+        <h5 class="modal-title" style="font-weight:900;">Katılım Detayı</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="muted" style="font-size:13px;">Bu hafta kayıt bırakan ve eksik kalan danışanlar.</div>
+        <div class="mt-2" id="participationList" style="display:grid; gap:8px;"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="modalDurations" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content" style="border-radius:22px;">
+      <div class="modal-header">
+        <h5 class="modal-title" style="font-weight:900;">Kayıt Süreleri</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="muted" style="font-size:13px;">Son kayıt metinlerinden türetilen süre özeti.</div>
+        <div class="mt-2" id="durationList" style="display:grid; gap:8px;"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="modalFilter" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content" style="border-radius:22px;">
+      <div class="modal-header">
+        <div>
+          <h5 class="modal-title" style="font-weight:900;">Danışan Filtresi</h5>
+          <div class="muted" style="font-size:13px;">Risk ve katılım görünümünü hızlı filtreler.</div>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body" style="display:grid; gap:10px;">
+        <button class="btn btn-soft js-filter" type="button" data-filter="all">Tüm danışanlar</button>
+        <button class="btn btn-soft js-filter" type="button" data-filter="high">Yüksek / Orta risk</button>
+        <button class="btn btn-soft js-filter" type="button" data-filter="stable">Düşük / Stabil</button>
+        <button class="btn btn-soft js-filter" type="button" data-filter="participated">Bu hafta aktif kayıt bırakanlar</button>
+        <button class="btn btn-grad js-filter" type="button" data-filter="reset">Filtreyi temizle</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="modalWeeklyReport" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-xl">
+    <div class="modal-content" style="border-radius:22px;">
+      <div class="modal-header">
+        <div>
+          <h5 class="modal-title" style="font-weight:900;">Haftalık Rapor</h5>
+          <div class="muted" style="font-size:13px;">Klinik özeti ve trend görünümü.</div>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="row g-2">
+          <div class="col-12 col-md-4">
+            <div class="kpi">
+              <div class="label">Genel Mood</div>
+              <div class="value" id="weeklyKpiMood">+0.21</div>
+              <div class="muted" style="font-size:12px; font-weight:800;">Haftalık</div>
+            </div>
+          </div>
+          <div class="col-12 col-md-4">
+            <div class="kpi">
+              <div class="label">Ortalama Stres</div>
+              <div class="value" id="weeklyKpiStress">41%</div>
+              <div class="muted" style="font-size:12px; font-weight:800;">Haftalık</div>
+            </div>
+          </div>
+          <div class="col-12 col-md-4">
+            <div class="kpi">
+              <div class="label">Katılım</div>
+              <div class="value" id="weeklyKpiParticipation">10/12</div>
+              <div class="muted" style="font-size:12px; font-weight:800;">Bu hafta</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="mt-3" style="border:1px solid var(--line); border-radius:18px; overflow:hidden;">
+          <div class="p-3" style="background: rgba(14,90,167,0.03);">
+            <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
+              <div>
+                <div style="font-weight:900;">Trend Grafikleri (Charts.js)</div>
+                <div class="muted" style="font-size:12px;">Klinik geneli ve seçili danışanın son kayıt eğilimleri.</div>
+              </div>
+              <div class="d-flex align-items-center gap-2">
+                <select id="trendScope" class="form-select form-select-sm" style="min-width:190px; border-radius:14px;">
+                  <option value="clinic" selected>Klinik Geneli</option>
+                  <option value="patient">Seçili Danışan</option>
+                </select>
+                <select id="trendPatient" class="form-select form-select-sm" style="min-width:220px; border-radius:14px;"></select>
+              </div>
+            </div>
+          </div>
+          <div class="p-3" style="background: rgba(255,255,255,0.02);">
+            <div class="row g-3">
+              <div class="col-12 col-lg-6">
+                <div class="p-2" style="border:1px solid var(--line); border-radius:18px;">
+                  <div class="muted" style="font-weight:900; font-size:12px;">Haftalık Duygu Durumu (Mood)</div>
+                  <div class="mt-2"><canvas id="chartWeekly" height="140"></canvas></div>
+                  <div id="chartWeeklyFallback" class="muted mt-2" style="display:none; font-size:12px;">Chart.js yüklenemedi. İnternet bağlantısı yoksa CDN erişimi olmayabilir.</div>
+                </div>
+              </div>
+              <div class="col-12 col-lg-6">
+                <div class="p-2" style="border:1px solid var(--line); border-radius:18px;">
+                  <div class="muted" style="font-weight:900; font-size:12px;">Aylık Stres Trend</div>
+                  <div class="mt-2"><canvas id="chartMonthly" height="140"></canvas></div>
+                  <div id="chartMonthlyFallback" class="muted mt-2" style="display:none; font-size:12px;">Chart.js yüklenemedi.</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="mt-3 p-3" style="border:1px solid var(--line); border-radius:18px; background: rgba(14,90,167,0.03);">
+              <div style="font-weight:900;">Öneri</div>
+              <div class="muted" style="font-size:13px;" id="trendRecommendation">
+                • Veri geldikçe klinik trendine göre öneriler burada güncellenir.
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-soft" type="button" data-bs-dismiss="modal">Kapat</button>
+        <button class="btn btn-grad" type="button" data-bs-dismiss="modal">PDF Çıktı</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="modalClinicSettings" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-lg">
+    <div class="modal-content" style="border-radius:22px;">
+      <div class="modal-header">
+        <div>
+          <h5 class="modal-title" style="font-weight:900;">Klinik Ayarları</h5>
+          <div class="muted" style="font-size:13px;">Hızlı yapılandırma paneli.</div>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="row g-2">
+          <div class="col-12 col-md-6">
+            <div class="p-3" style="border:1px solid var(--line); border-radius:18px;">
+              <div style="font-weight:900;">Hatırlatmalar</div>
+              <div class="muted" style="font-size:13px;">Eksik kayıtlar için otomatik bildirim.</div>
+              <div class="form-check form-switch mt-2">
+                <input class="form-check-input" type="checkbox" role="switch" id="swRem" checked>
+                <label class="form-check-label" for="swRem">Otomatik hatırlatma</label>
+              </div>
+              <div class="form-check form-switch mt-2">
+                <input class="form-check-input" type="checkbox" role="switch" id="swSMS" checked>
+                <label class="form-check-label" for="swSMS">SMS bildirimleri</label>
+              </div>
+            </div>
+          </div>
+          <div class="col-12 col-md-6">
+            <div class="p-3" style="border:1px solid var(--line); border-radius:18px;">
+              <div style="font-weight:900;">Gizlilik</div>
+              <div class="muted" style="font-size:13px;">Veri maskeleme ve export izinleri.</div>
+              <div class="form-check form-switch mt-2">
+                <input class="form-check-input" type="checkbox" role="switch" id="swMask" checked>
+                <label class="form-check-label" for="swMask">Telefon maskeleme</label>
+              </div>
+              <div class="form-check form-switch mt-2">
+                <input class="form-check-input" type="checkbox" role="switch" id="swExport">
+                <label class="form-check-label" for="swExport">Veri export izni</label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="mt-3 p-3" style="border:1px solid var(--line); border-radius:18px; background: rgba(14,90,167,0.03);">
+          <div style="font-weight:900;">Klinik Profili</div>
+          <div class="muted" style="font-size:13px;">Çalışma saatleri, randevu süreleri, uyarı eşikleri vb.</div>
+          <div class="mt-2 d-grid" style="gap:10px;">
+            <button class="btn btn-soft" type="button">Çalışma saatleri</button>
+            <button class="btn btn-soft" type="button">Uyarı eşikleri</button>
+            <button class="btn btn-soft" type="button">Entegrasyonlar</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-soft" type="button" data-bs-dismiss="modal">Kapat</button>
+        <button class="btn btn-grad" type="button" data-bs-dismiss="modal">Kaydet</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="{% static 'js/doctor_patients_core.js' %}"></script>
+<script src="{% static 'js/doctor_patients_render.js' %}"></script>
+<script src="{% static 'js/doctor_patients_modals.js' %}"></script>
+<script src="{% static 'js/doctor_patients_boot.js' %}"></script>
+{% endblock %}

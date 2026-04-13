@@ -1,0 +1,785 @@
+from __future__ import annotations
+
+import logging
+import threading
+from pathlib import Path
+from typing import Any, Dict, List, Sequence
+
+from django.db import transaction
+from django.db.models import Prefetch
+from django.utils import timezone
+
+from backend_data.models import AIChatLog, AnalysisResult, DiaryEntry, Doctor, Notification, Patient
+from backend_data.utils import dt_from_ts, dt_iso, slugify_username, stable_id, ts_iso, unix_ts
+from .analysis import assess_risk
+
+logger = logging.getLogger('clinicui.backend_core.storage')
+
+_seed_lock = threading.Lock()
+_seed_summary_cache: Dict[str, Any] | None = None
+
+
+def default_state() -> Dict[str, Any]:
+    return {
+        'users': {'doctors': [], 'patients': []},
+        'patient_invites': [],
+        'password_reset_tokens': [],
+        'diary_entries': [],
+        'analyses': [],
+        'notifications': [],
+        'ai_chats': [],
+        'meta': {'version': 2, 'updated_at': unix_ts()},
+    }
+
+
+def _analysis_prefetch() -> Prefetch:
+    return Prefetch(
+        'analysis_results',
+        queryset=AnalysisResult.objects.order_by('-created_at'),
+        to_attr='prefetched_analysis_results',
+    )
+
+
+def _latest_analysis(entry: DiaryEntry | None) -> AnalysisResult | None:
+    if entry is None:
+        return None
+    prefetched = getattr(entry, 'prefetched_analysis_results', None)
+    if prefetched is not None:
+        return prefetched[0] if prefetched else None
+    return entry.analysis_results.order_by('-created_at').first()
+
+
+def serialize_doctor(doctor: Doctor) -> Dict[str, Any]:
+    created_at = unix_ts(doctor.created_at)
+    return {
+        'id': doctor.id,
+        'username': doctor.username,
+        'full_name': doctor.full_name,
+        'clinic_code': doctor.clinic_code,
+        'title': doctor.title,
+        'specialty': doctor.specialty,
+        'phone': doctor.phone,
+        'password': doctor.password,
+        'created_at': created_at,
+        'created_at_iso': ts_iso(created_at),
+    }
+
+
+def serialize_patient(patient: Patient) -> Dict[str, Any]:
+    created_at = unix_ts(patient.created_at)
+    approved_at = unix_ts(patient.approved_at) if patient.approved_at else None
+    doctor_name = patient.doctor.full_name if patient.doctor_id else ''
+    return {
+        'id': patient.id,
+        'username': patient.username,
+        'full_name': patient.full_name,
+        'doctor_id': patient.doctor_id,
+        'doctor_name': doctor_name,
+        'phone': patient.phone,
+        'password': patient.password,
+        'approved': bool(patient.approved),
+        'approved_at': approved_at,
+        'approved_at_iso': ts_iso(approved_at) if approved_at else None,
+        'created_at': created_at,
+        'created_at_iso': ts_iso(created_at),
+    }
+
+
+def serialize_analysis(analysis: AnalysisResult) -> Dict[str, Any]:
+    created_at = unix_ts(analysis.created_at)
+    return {
+        'id': analysis.id,
+        'diary_id': analysis.diary_entry_id,
+        'emotion_label': analysis.emotion_label,
+        'risk_level': analysis.risk_level,
+        'risk_score': analysis.risk_score,
+        'key_phrases_payload': analysis.key_phrases_payload or {},
+        'created_at': created_at,
+        'created_at_iso': ts_iso(created_at),
+    }
+
+
+def serialize_diary_entry(entry: DiaryEntry) -> Dict[str, Any]:
+    created_at = unix_ts(entry.created_at)
+    updated_at = unix_ts(entry.updated_at)
+    return {
+        'id': entry.id,
+        'patient_key': entry.patient_key or entry.patient.username,
+        'patient_name': entry.patient_name or entry.patient.full_name,
+        'doctor_name': entry.doctor_name or (entry.doctor.full_name if entry.doctor_id else ''),
+        'doctor_id': entry.doctor_id,
+        'transcript_text': entry.transcript_text,
+        'audio_uri': entry.audio_uri,
+        'status': entry.status,
+        'review_status': entry.review_status,
+        'stress': entry.stress,
+        'risk': entry.risk,
+        'badge': entry.badge,
+        'mood': entry.mood,
+        'mood_score': entry.mood_score,
+        'sleep': entry.sleep,
+        'ai_sentiment_label': entry.ai_sentiment_label,
+        'ai_sentiment_confidence': entry.ai_sentiment_confidence,
+        'ai_provider': entry.ai_provider,
+        'ai_model_id': entry.ai_model_id,
+        'ai_reply': entry.ai_reply,
+        'ai_crisis_hint': bool(entry.ai_crisis_hint),
+        'ai_disclaimer': entry.ai_disclaimer,
+        'created_at': created_at,
+        'created_at_iso': ts_iso(created_at),
+        'updated_at': updated_at,
+        'updated_at_iso': ts_iso(updated_at),
+    }
+
+
+def serialize_notification(notification: Notification) -> Dict[str, Any]:
+    created_at = unix_ts(notification.created_at)
+    sent_at = unix_ts(notification.sent_at) if notification.sent_at else None
+    read_at = unix_ts(notification.read_at) if notification.read_at else None
+    return {
+        'id': notification.id,
+        'doctor_id': notification.doctor_id,
+        'doctor_name': notification.doctor_name or (notification.doctor.full_name if notification.doctor_id else ''),
+        'patient_name': notification.patient_name or (notification.patient.full_name if notification.patient_id else ''),
+        'diary_id': notification.diary_entry_id,
+        'type': notification.type,
+        'channel': notification.channel,
+        'status': notification.status,
+        'title': notification.title,
+        'text': notification.text,
+        'created_at': created_at,
+        'created_at_iso': ts_iso(created_at),
+        'sent_at': sent_at,
+        'sent_at_iso': ts_iso(sent_at) if sent_at else None,
+        'read_at': read_at,
+        'read_at_iso': ts_iso(read_at) if read_at else None,
+    }
+
+
+def serialize_ai_chat(chat: AIChatLog) -> Dict[str, Any]:
+    created_at = unix_ts(chat.created_at)
+    return {
+        'id': chat.id,
+        'patient_key': chat.patient_key or chat.patient.username,
+        'patient_name': chat.patient_name or chat.patient.full_name,
+        'doctor_name': chat.doctor_name or (chat.doctor.full_name if chat.doctor_id else ''),
+        'doctor_id': chat.doctor_id,
+        'user_message': chat.user_message,
+        'ai_reply': chat.ai_reply,
+        'ai_sentiment_label': chat.ai_sentiment_label,
+        'ai_sentiment_confidence': chat.ai_sentiment_confidence,
+        'ai_provider': chat.ai_provider,
+        'ai_model_id': chat.ai_model_id,
+        'ai_crisis_hint': bool(chat.ai_crisis_hint),
+        'created_at': created_at,
+        'created_at_iso': ts_iso(created_at),
+    }
+
+
+def load_state() -> Dict[str, Any]:
+    """Legacy compatibility snapshot synthesized from ORM.
+
+    Runtime reads no longer use backend_state.json as a source of truth.
+    The file is kept only as a legacy/import-only artifact.
+    """
+    state = default_state()
+    doctor_qs = Doctor.objects.order_by('created_at', 'full_name')
+    patient_qs = Patient.objects.select_related('doctor').order_by('created_at', 'full_name')
+    diary_qs = DiaryEntry.objects.select_related('patient', 'doctor').order_by('event_timestamp', 'created_at')
+    analysis_qs = AnalysisResult.objects.select_related('diary_entry').order_by('created_at')
+    notification_qs = Notification.objects.select_related('doctor', 'patient', 'diary_entry').order_by('created_at')
+    ai_chat_qs = AIChatLog.objects.select_related('patient', 'doctor').order_by('created_at')
+
+    state['users'] = {
+        'doctors': [serialize_doctor(doctor) for doctor in doctor_qs],
+        'patients': [serialize_patient(patient) for patient in patient_qs],
+    }
+    state['diary_entries'] = [serialize_diary_entry(entry) for entry in diary_qs]
+    state['analyses'] = [serialize_analysis(row) for row in analysis_qs]
+    state['notifications'] = [serialize_notification(row) for row in notification_qs]
+    state['ai_chats'] = [serialize_ai_chat(row) for row in ai_chat_qs]
+    state['meta']['updated_at'] = unix_ts()
+    return state
+
+
+def save_state(state: Dict[str, Any]) -> None:
+    logger.warning(
+        'save_state() is deprecated; ORM is the primary source of truth and backend_state.json remains legacy/import-only.'
+    )
+
+
+def _coalesce_str(current: str, incoming: Any, fallback: str = '') -> str:
+    incoming_str = str(incoming or '').strip()
+    if incoming_str:
+        return incoming_str
+    return current or fallback
+
+
+def _merge_doctor_rows(rows: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    merged: Dict[str, Dict[str, Any]] = {}
+    for row in rows:
+        username = str(row.get('username') or '').strip()
+        full_name = str(row.get('full_name') or username).strip()
+        if not username and not full_name:
+            continue
+        key = username or full_name.casefold()
+        current = merged.get(key, {})
+        merged[key] = {
+            'username': username or current.get('username', ''),
+            'password': _coalesce_str(current.get('password', ''), row.get('password')),
+            'full_name': _coalesce_str(current.get('full_name', ''), full_name),
+            'clinic_code': _coalesce_str(current.get('clinic_code', ''), row.get('clinic_code'), 'BU-CLINIC'),
+            'title': _coalesce_str(current.get('title', ''), row.get('title')),
+            'specialty': _coalesce_str(
+                current.get('specialty', ''),
+                row.get('specialty'),
+                'Psikolojik Danışmanlık',
+            ),
+            'phone': _coalesce_str(current.get('phone', ''), row.get('phone')),
+            'created_at': current.get('created_at') or row.get('created_at') or unix_ts(),
+        }
+    return list(merged.values())
+
+
+def _merge_patient_rows(rows: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    merged: Dict[str, Dict[str, Any]] = {}
+    for row in rows:
+        username = str(row.get('username') or '').strip()
+        full_name = str(row.get('full_name') or username).strip()
+        if not username and not full_name:
+            continue
+        key = username or full_name.casefold()
+        current = merged.get(key, {})
+        approved_current = bool(current.get('approved', False))
+        approved_incoming = bool(row.get('approved', False))
+        approved = approved_current or approved_incoming
+        approved_at = current.get('approved_at') or row.get('approved_at')
+        if approved and not approved_at:
+            approved_at = row.get('created_at') or current.get('created_at') or unix_ts()
+        merged[key] = {
+            'username': username or current.get('username', ''),
+            'password': _coalesce_str(current.get('password', ''), row.get('password')),
+            'full_name': _coalesce_str(current.get('full_name', ''), full_name),
+            'doctor_name': _coalesce_str(current.get('doctor_name', ''), row.get('doctor_name')),
+            'phone': _coalesce_str(current.get('phone', ''), row.get('phone')),
+            'approved': approved,
+            'approved_at': approved_at,
+            'created_at': current.get('created_at') or row.get('created_at') or unix_ts(),
+        }
+    return list(merged.values())
+
+
+def _placeholder_doctor_username(full_name: str) -> str:
+    return f"seed.{slugify_username(full_name)}"
+
+
+def _get_or_create_doctor_for_name(full_name: str) -> Doctor | None:
+    clean_name = str(full_name or '').strip()
+    if not clean_name:
+        return None
+    doctor = Doctor.objects.filter(full_name=clean_name).first()
+    if doctor:
+        return doctor
+    username = _placeholder_doctor_username(clean_name)
+    doctor, _ = Doctor.objects.get_or_create(
+        username=username,
+        defaults={
+            'id': stable_id('doctor', username),
+            'full_name': clean_name,
+            'clinic_code': 'BU-CLINIC',
+            'specialty': 'Psikolojik Danışmanlık',
+        },
+    )
+    return doctor
+
+
+def ensure_doctor_for_name(full_name: str, *, create_placeholder: bool = True) -> Doctor | None:
+    clean_name = str(full_name or '').strip()
+    if not clean_name:
+        return None
+    doctor = Doctor.objects.filter(full_name=clean_name).first()
+    if doctor or not create_placeholder:
+        return doctor
+    return _get_or_create_doctor_for_name(clean_name)
+
+
+@transaction.atomic
+def upsert_doctor_rows(rows: Sequence[Dict[str, Any]]) -> Dict[str, int]:
+    created = 0
+    updated = 0
+    for row in _merge_doctor_rows(rows):
+        username = row.get('username') or ''
+        full_name = row.get('full_name') or username
+        if not username or not full_name:
+            continue
+        doctor, is_created = Doctor.objects.update_or_create(
+            username=username,
+            defaults={
+                'id': stable_id('doctor', username or full_name),
+                'full_name': full_name,
+                'password': row.get('password') or '',
+                'clinic_code': row.get('clinic_code') or 'BU-CLINIC',
+                'title': row.get('title') or '',
+                'specialty': row.get('specialty') or 'Psikolojik Danışmanlık',
+                'phone': row.get('phone') or '',
+                'created_at': dt_from_ts(row.get('created_at')),
+            },
+        )
+        created += int(is_created)
+        updated += int(not is_created)
+        logger.info('Doctor synced: username=%s id=%s created=%s', doctor.username, doctor.id, is_created)
+    return {'created': created, 'updated': updated}
+
+
+@transaction.atomic
+def upsert_patient_rows(rows: Sequence[Dict[str, Any]]) -> Dict[str, int]:
+    created = 0
+    updated = 0
+    for row in _merge_patient_rows(rows):
+        username = row.get('username') or ''
+        full_name = row.get('full_name') or username
+        if not username or not full_name:
+            continue
+        doctor = _get_or_create_doctor_for_name(row.get('doctor_name') or '')
+        existing = Patient.objects.filter(username=username).first()
+        approved = bool(row.get('approved', False)) or bool(existing.approved) if existing else bool(row.get('approved', False))
+        approved_at_value = row.get('approved_at') or (existing.approved_at if existing and existing.approved_at else None)
+        if approved and not approved_at_value:
+            approved_at_value = row.get('created_at') or unix_ts()
+        patient, is_created = Patient.objects.update_or_create(
+            username=username,
+            defaults={
+                'id': stable_id('patient', username or full_name),
+                'doctor': doctor,
+                'full_name': full_name,
+                'password': row.get('password') or '',
+                'phone': row.get('phone') or '',
+                'approved': approved,
+                'approved_at': dt_from_ts(approved_at_value) if approved_at_value else None,
+                'created_at': dt_from_ts(row.get('created_at')),
+            },
+        )
+        created += int(is_created)
+        updated += int(not is_created)
+        logger.info('Patient synced: username=%s id=%s created=%s', patient.username, patient.id, is_created)
+    return {'created': created, 'updated': updated}
+
+
+@transaction.atomic
+def register_doctor_account(
+    *,
+    username: str,
+    password: str,
+    full_name: str,
+    clinic_code: str,
+    phone: str,
+    title: str = '',
+    specialty: str = 'Psikolojik Danışmanlık',
+    created_at: Any | None = None,
+) -> Dict[str, Any]:
+    row = {
+        'username': username,
+        'password': password,
+        'full_name': full_name,
+        'clinic_code': clinic_code,
+        'phone': phone,
+        'title': title,
+        'specialty': specialty,
+        'created_at': created_at or unix_ts(),
+    }
+    upsert_doctor_rows([row])
+    doctor = Doctor.objects.get(username=username)
+    logger.info('Doctor account registered through storage helper: username=%s', username)
+    return serialize_doctor(doctor)
+
+
+@transaction.atomic
+def register_patient_account(
+    *,
+    username: str,
+    password: str,
+    full_name: str,
+    doctor_name: str,
+    phone: str,
+    approved: bool = False,
+    approved_at: Any | None = None,
+    created_at: Any | None = None,
+) -> Dict[str, Any]:
+    row = {
+        'username': username,
+        'password': password,
+        'full_name': full_name,
+        'doctor_name': doctor_name,
+        'phone': phone,
+        'approved': approved,
+        'approved_at': approved_at,
+        'created_at': created_at or unix_ts(),
+    }
+    upsert_patient_rows([row])
+    patient = Patient.objects.select_related('doctor').get(username=username)
+    logger.info('Patient account registered through storage helper: username=%s approved=%s', username, approved)
+    return serialize_patient(patient)
+
+
+@transaction.atomic
+def approve_patient_account(
+    *,
+    username: str,
+    doctor_name: str = '',
+    doctor_username: str = '',
+    approved_at: Any | None = None,
+) -> bool:
+    patient_qs = Patient.objects.select_related('doctor').filter(username=username)
+    if doctor_username:
+        patient_qs = patient_qs.filter(doctor__username=doctor_username)
+    elif doctor_name:
+        patient_qs = patient_qs.filter(doctor__full_name=doctor_name)
+    patient = patient_qs.first()
+    if patient is None:
+        logger.warning(
+            'Patient approval skipped; patient not found. username=%s doctor=%s doctor_username=%s',
+            username,
+            doctor_name,
+            doctor_username,
+        )
+        return False
+
+    updates: list[str] = []
+    if not patient.approved:
+        patient.approved = True
+        updates.append('approved')
+    if patient.approved_at is None:
+        patient.approved_at = dt_from_ts(approved_at) if approved_at else timezone.now()
+        updates.append('approved_at')
+    if updates:
+        updates.append('updated_at')
+        patient.save(update_fields=updates)
+        logger.info('Patient approved through storage helper: username=%s doctor=%s', username, doctor_name)
+    return True
+
+
+def _ensure_patient(
+    *,
+    patient_key: str,
+    patient_name: str,
+    doctor_name: str,
+) -> Patient:
+    patient = None
+    if patient_key:
+        patient = Patient.objects.select_related('doctor').filter(username=patient_key).first()
+    if patient is None and patient_name:
+        qs = Patient.objects.select_related('doctor').filter(full_name=patient_name)
+        if doctor_name:
+            qs = qs.filter(doctor__full_name=doctor_name)
+        patient = qs.first()
+    if patient is not None:
+        return patient
+
+    doctor = _get_or_create_doctor_for_name(doctor_name)
+    username = patient_key or f"seed.{slugify_username(patient_name)}"
+    if Patient.objects.filter(username=username).exists():
+        username = f"{username}.{stable_id('patientuser', patient_name)[:6]}"
+    patient = Patient.objects.create(
+        id=stable_id('patient', patient_key or patient_name or username),
+        doctor=doctor,
+        username=username,
+        full_name=patient_name or username,
+        phone='',
+        password='',
+        approved=True,
+        approved_at=dt_from_ts(),
+    )
+    logger.info('Created placeholder patient for diary import: username=%s', patient.username)
+    return patient
+
+
+def ensure_patient_for_runtime(*, patient_key: str, patient_name: str, doctor_name: str) -> Patient:
+    return _ensure_patient(
+        patient_key=patient_key,
+        patient_name=patient_name,
+        doctor_name=doctor_name,
+    )
+
+
+def _notification_shape_for_analysis(
+    *,
+    entry: DiaryEntry,
+    analysis: Dict[str, Any],
+) -> Dict[str, str]:
+    notif_type = 'SYSTEM_INFO'
+    notif_title = 'Yeni günlük kayıt işlendi'
+    if analysis['risk_level'] == 'HIGH':
+        notif_type = 'RISK_ALERT'
+        notif_title = 'Yüksek risk sinyali'
+    elif analysis['risk_level'] == 'MEDIUM':
+        notif_type = 'RISK_ALERT'
+        notif_title = 'Orta risk sinyali'
+    return {
+        'type': notif_type,
+        'title': notif_title,
+        'text': f"{entry.patient_name} • Risk {analysis['risk_level']} • Skor {analysis['risk_score']}",
+    }
+
+
+@transaction.atomic
+def import_daily_record_payloads(payloads: Sequence[Dict[str, Any]]) -> Dict[str, int]:
+    created = 0
+    updated = 0
+    analysis_created = 0
+    notification_created = 0
+
+    for payload in payloads:
+        patient_key = str(payload.get('patient_key') or '').strip()
+        patient_name = str(payload.get('patient_name') or patient_key or 'Danışan').strip()
+        doctor_name = str(payload.get('doctor_name') or '').strip()
+        timestamp = unix_ts(payload.get('timestamp'))
+        transcript_text = str(payload.get('record_text') or '').strip()
+
+        patient = _ensure_patient(
+            patient_key=patient_key,
+            patient_name=patient_name,
+            doctor_name=doctor_name,
+        )
+        doctor = patient.doctor or _get_or_create_doctor_for_name(doctor_name)
+        entry_id = stable_id('diary', f"{patient_key}|{timestamp}|{transcript_text}")
+        entry, is_created = DiaryEntry.objects.update_or_create(
+            id=entry_id,
+            defaults={
+                'patient': patient,
+                'doctor': doctor,
+                'patient_key': patient_key or patient.username,
+                'patient_name': patient_name or patient.full_name,
+                'doctor_name': doctor_name or (doctor.full_name if doctor else ''),
+                'transcript_text': transcript_text,
+                'audio_uri': str(payload.get('audio_uri') or ''),
+                'status': str(payload.get('status') or 'COMPLETED'),
+                'review_status': str(payload.get('review_status') or 'UNREVIEWED'),
+                'stress': int(payload.get('stress') or 0),
+                'risk': str(payload.get('risk') or ''),
+                'badge': str(payload.get('badge') or ''),
+                'mood': str(payload.get('mood') or ''),
+                'mood_score': float(payload.get('mood_score') or 0),
+                'sleep': str(payload.get('sleep') or ''),
+                'ai_sentiment_label': str(payload.get('ai_sentiment_label') or ''),
+                'ai_sentiment_confidence': float(payload.get('ai_sentiment_confidence') or 0),
+                'ai_provider': str(payload.get('ai_provider') or ''),
+                'ai_model_id': str(payload.get('ai_model_id') or ''),
+                'ai_reply': str(payload.get('ai_reply') or ''),
+                'ai_crisis_hint': bool(payload.get('ai_crisis_hint', False)),
+                'ai_disclaimer': str(payload.get('ai_disclaimer') or ''),
+                'event_timestamp': timestamp,
+                'created_at': dt_from_ts(timestamp),
+            },
+        )
+        created += int(is_created)
+        updated += int(not is_created)
+
+        analysis_payload = assess_risk(
+            entry.transcript_text,
+            stress=entry.stress,
+            sleep=entry.sleep,
+            ai_label=entry.ai_sentiment_label,
+            ai_crisis_hint=entry.ai_crisis_hint,
+        )
+        analysis_row, analysis_is_created = AnalysisResult.objects.update_or_create(
+            diary_entry=entry,
+            analysis_kind='risk_v1',
+            defaults={
+                'id': stable_id('analysis', entry.id),
+                'emotion_label': analysis_payload['emotion_label'],
+                'risk_level': analysis_payload['risk_level'],
+                'risk_score': analysis_payload['risk_score'],
+                'key_phrases_payload': analysis_payload['key_phrases_payload'],
+                'source': 'backend_core',
+                'created_at': dt_from_ts(timestamp),
+            },
+        )
+        analysis_created += int(analysis_is_created)
+
+        notif_shape = _notification_shape_for_analysis(entry=entry, analysis=analysis_payload)
+        _, notif_created = Notification.objects.update_or_create(
+            id=stable_id('notif', entry.id + notif_shape['type']),
+            defaults={
+                'doctor': doctor,
+                'patient': patient,
+                'diary_entry': entry,
+                'doctor_name': entry.doctor_name,
+                'patient_name': entry.patient_name,
+                'type': notif_shape['type'],
+                'channel': 'IN_APP',
+                'status': 'SENT',
+                'title': notif_shape['title'],
+                'text': notif_shape['text'],
+                'created_at': dt_from_ts(timestamp),
+                'sent_at': dt_from_ts(timestamp),
+            },
+        )
+        notification_created += int(notif_created)
+        logger.info('Diary imported: diary_id=%s created=%s analysis_id=%s', entry.id, is_created, analysis_row.id)
+
+    return {
+        'created': created,
+        'updated': updated,
+        'analyses_created': analysis_created,
+        'notifications_created': notification_created,
+    }
+
+
+def list_doctor_rows() -> List[Dict[str, Any]]:
+    return [
+        {
+            'username': doctor.username,
+            'password': doctor.password,
+            'full_name': doctor.full_name,
+            'clinic_code': doctor.clinic_code,
+            'phone': doctor.phone,
+            'title': doctor.title,
+            'specialty': doctor.specialty,
+            'theme_preference': getattr(doctor, 'theme_preference', 'main') or 'main',
+            'created_at': unix_ts(doctor.created_at),
+            'created_at_iso': dt_iso(doctor.created_at),
+        }
+        for doctor in Doctor.objects.order_by('created_at', 'full_name')
+    ]
+
+
+def list_patient_rows() -> List[Dict[str, Any]]:
+    return [
+        {
+            'username': patient.username,
+            'password': patient.password,
+            'full_name': patient.full_name,
+            'doctor_name': patient.doctor.full_name if patient.doctor_id else '',
+            'phone': patient.phone,
+            'approved': bool(patient.approved),
+            'approved_at': unix_ts(patient.approved_at) if patient.approved_at else None,
+            'approved_at_iso': dt_iso(patient.approved_at),
+            'theme_preference': getattr(patient, 'theme_preference', 'main') or 'main',
+            'created_at': unix_ts(patient.created_at),
+            'created_at_iso': dt_iso(patient.created_at),
+        }
+        for patient in Patient.objects.select_related('doctor').order_by('created_at', 'full_name')
+    ]
+
+
+def find_user_row(role: str, username: str) -> Dict[str, Any] | None:
+    username_normalized = str(username or '').strip()
+    if not username_normalized:
+        return None
+    if role == 'doctor':
+        doctor = Doctor.objects.filter(username__iexact=username_normalized).first()
+        if not doctor:
+            return None
+        return {
+            'username': doctor.username,
+            'password': doctor.password,
+            'full_name': doctor.full_name,
+            'clinic_code': doctor.clinic_code,
+            'phone': doctor.phone,
+            'theme_preference': getattr(doctor, 'theme_preference', 'main') or 'main',
+        }
+    patient = Patient.objects.select_related('doctor').filter(username__iexact=username_normalized).first()
+    if not patient:
+        return None
+    return {
+        'username': patient.username,
+        'password': patient.password,
+        'full_name': patient.full_name,
+        'doctor_name': patient.doctor.full_name if patient.doctor_id else '',
+        'doctor_username': patient.doctor.username if patient.doctor_id else '',
+        'phone': patient.phone,
+        'theme_preference': getattr(patient, 'theme_preference', 'main') or 'main',
+        'approved': bool(patient.approved),
+        'created_at': unix_ts(patient.created_at),
+    }
+
+
+def serialize_daily_record_payload(entry: DiaryEntry, analysis: AnalysisResult | None = None) -> Dict[str, Any]:
+    analysis = analysis or _latest_analysis(entry)
+    payload = {
+        'patient_name': entry.patient_name or entry.patient.full_name,
+        'patient_key': entry.patient_key or entry.patient.username,
+        'doctor_name': entry.doctor_name or (entry.doctor.full_name if entry.doctor_id else ''),
+        'stress': entry.stress,
+        'risk': entry.risk,
+        'badge': entry.badge,
+        'mood': entry.mood,
+        'mood_score': entry.mood_score,
+        'sleep': entry.sleep,
+        'record_text': entry.transcript_text,
+        'timestamp': entry.event_timestamp or unix_ts(entry.created_at),
+        'ai_sentiment_label': entry.ai_sentiment_label,
+        'ai_sentiment_confidence': entry.ai_sentiment_confidence,
+        'ai_provider': entry.ai_provider,
+        'ai_model_id': entry.ai_model_id,
+        'ai_reply': entry.ai_reply,
+        'ai_crisis_hint': bool(entry.ai_crisis_hint),
+        'ai_disclaimer': entry.ai_disclaimer,
+    }
+    if analysis:
+        payload.update(
+            {
+                'backend_risk_level': analysis.risk_level,
+                'backend_risk_score': analysis.risk_score,
+                'backend_emotion_label': analysis.emotion_label,
+                'backend_key_phrases_payload': analysis.key_phrases_payload or {},
+            }
+        )
+    return payload
+
+
+def load_daily_records_snapshot(limit_per_patient: int = 7) -> Dict[str, Any]:
+    entries = (
+        DiaryEntry.objects.select_related('patient', 'doctor')
+        .prefetch_related(_analysis_prefetch())
+        .order_by('-event_timestamp', '-created_at')
+    )
+    latest: Dict[str, Dict[str, Any]] = {}
+    weekly: Dict[str, List[Dict[str, Any]]] = {}
+    for entry in entries:
+        patient_key = entry.patient_key or entry.patient.username
+        if not patient_key:
+            continue
+        payload = serialize_daily_record_payload(entry)
+        latest.setdefault(patient_key, payload)
+        bucket = weekly.setdefault(patient_key, [])
+        if len(bucket) < limit_per_patient:
+            bucket.append(payload)
+
+    output: Dict[str, Any] = {'weekly': {}}
+    for patient_key, payload in latest.items():
+        output[patient_key] = payload
+    for patient_key, payloads in weekly.items():
+        output['weekly'][patient_key] = list(reversed(payloads))
+    return output
+
+
+def ensure_seeded_from_sources(
+    *,
+    hekim_file: str | None = None,
+    danisan_file: str | None = None,
+    daily_records_file: str | None = None,
+) -> Dict[str, Any]:
+    global _seed_summary_cache
+
+    if _seed_summary_cache is not None:
+        return _seed_summary_cache
+
+    from backend_data.demo_sources import seed_demo_sources
+
+    with _seed_lock:
+        if _seed_summary_cache is not None:
+            return _seed_summary_cache
+        _seed_summary_cache = seed_demo_sources(
+            hekim_file=hekim_file,
+            danisan_file=danisan_file,
+            daily_records_file=daily_records_file,
+            only_if_empty=True,
+        )
+        return _seed_summary_cache
+
+
+def repo_path(path_like: str | Path | None) -> str:
+    if path_like is None:
+        return ''
+    return str(Path(path_like))

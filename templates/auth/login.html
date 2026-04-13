@@ -1,0 +1,221 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Giriş • Hekim+{% endblock %}
+{% block body_class %}auth-page{% endblock %}
+{% block content %}
+<div style="width:100%; max-width:980px; padding:0 16px; margin:0 auto;">
+      <div class="cardx" style="border-radius:22px;">
+        <div class="cardx-body p-4 p-md-5">
+          <div class="d-flex align-items-center gap-3 mb-4">
+            <img src="{% static 'img/hekim_plus_logo.png' %}" alt="Hekim+" style="width:44px;height:44px;border-radius:14px;">
+            <div>
+              <div style="font-weight:1000; font-size:18px; line-height:1;">Başkent Üniversitesi Kliniği</div>
+              <div class="muted" style="font-weight:900;">Hekim+, Sağlık için bir adım öteye.</div>
+            </div>
+          </div>
+
+          <div class="segmented mb-4" role="tablist" aria-label="Rol seçimi">
+            <button class="seg-btn {% if role == 'doctor' %}active{% endif %}" type="button" data-role="doctor" aria-pressed="{% if role == 'doctor' %}true{% else %}false{% endif %}">Hekim</button>
+            <button class="seg-btn {% if role == 'patient' %}active{% endif %}" type="button" data-role="patient" aria-pressed="{% if role == 'patient' %}true{% else %}false{% endif %}">Danışan</button>
+          </div>
+
+          {% if error %}
+            <div class="alert alert-danger" role="alert">{{ error }}</div>
+          {% endif %}
+
+          <form method="post" novalidate>
+            {% csrf_token %}
+            <input type="hidden" name="role" id="roleField" value="{{ role }}">
+            <div class="mb-3">
+              <label class="form-label" for="username">E-posta / Kullanıcı Adı</label>
+              <input class="form-control" id="username" name="username" autocomplete="username" required value="{{ username|default:'' }}">
+            </div>
+
+            <div class="mb-3">
+              <label class="form-label" for="password">Şifre</label>
+              <div class="d-flex gap-2">
+                <div style="flex:1;">
+                  <input class="form-control" id="password" name="password" type="password" autocomplete="current-password" required>
+                  <div id="capsWarn" class="muted mt-1" style="display:none; font-weight:900;">Caps Lock açık görünüyor.</div>
+                </div>
+                <button class="btn btn-soft" type="button" id="togglePw" aria-label="Şifreyi göster">👁️</button>
+              </div>
+            </div>
+
+            <div id="doctorExtras" style="{% if role != 'doctor' %}display:none;{% endif %}">
+              <div class="mb-3">
+                <label class="form-label" for="clinic_code">Klinik Kodu (Hekim)</label>
+                <input class="form-control" id="clinic_code" name="clinic_code" placeholder="Örn: BU-CLINIC" value="{{ clinic_code|default:'' }}">
+                <div class="muted mt-1">Demo kodu: <b>BU-CLINIC</b></div>
+              </div>
+            </div>
+
+            <div class="d-flex justify-content-between align-items-center mb-3">
+              <label class="d-flex align-items-center gap-2" style="user-select:none;">
+                <input type="checkbox" name="remember" {% if remember %}checked{% endif %}>
+                <span class="muted" style="font-weight:900;">Beni hatırla</span>
+              </label>
+              <a href="#" class="muted" style="font-weight:900;">Şifremi unuttum</a>
+            </div>
+
+            <div class="mb-3">
+              <div class="muted" style="font-weight:900; line-height:1.25;">
+                Giriş için <span style="color:var(--fg)">Açık Rıza Metni</span> ve <span style="color:var(--fg)">KVKK Aydınlatma Metni</span>’ni görüntüleyip onaylamanız gerekir.
+              </div>
+
+              <div class="d-flex flex-wrap gap-2 mt-2">
+                <a href="#" id="openConsent" class="btn btn-soft btn-sm" style="border-radius:999px; font-weight:1000;">Açık Rıza Metni</a>
+                <a href="#" id="openKvkk" class="btn btn-soft btn-sm" style="border-radius:999px; font-weight:1000;">KVKK Aydınlatma</a>
+              </div>
+
+              <div class="mt-3" style="display:grid; gap:10px;">
+                <label class="d-flex gap-2 align-items-start" style="user-select:none;">
+                  <input type="checkbox" id="consentAck" name="consent_ack" disabled>
+                  <span class="muted" style="font-weight:900; line-height:1.2;">Açık Rıza Metni’ni okudum, anladım ve onaylıyorum.</span>
+                </label>
+
+                <label class="d-flex gap-2 align-items-start" style="user-select:none;">
+                  <input type="checkbox" id="kvkkAck" name="kvkk_ack" disabled>
+                  <span class="muted" style="font-weight:900; line-height:1.2;">KVKK Aydınlatma Metni’ni okudum, anladım ve onaylıyorum.</span>
+                </label>
+
+                <div class="muted" id="readState" style="font-size:12px; font-weight:1000;">Önce iki metni de görüntüleyin…</div>
+
+                <div class="muted" style="font-size:12px;">
+                  Not: Ses kaydı yalnızca metne dönüştürme işlemi için geçici olarak işlenir, analizden sonra imha edilir.
+                </div>
+              </div>
+            </div>
+
+            <button class="btn btn-grad w-100" type="submit" id="loginBtn">Devam et</button>
+
+            <a class="btn btn-soft w-100 mt-2" id="registerBtn" href="/register/?role={{ role }}">Kayıt Ol</a>
+
+            <div class="muted mt-3" style="font-size:12px;">
+              Güvenlik: Demo amaçlı doğrulama akışı aktif.
+            </div>
+          </form>
+        </div>
+      </div>
+      <div class="muted text-center mt-3" style="font-weight:900; font-size:12px;">
+        © Hekim+ Demo • v0.1
+      </div>
+</div>
+
+<script>
+(function(){
+  const roleField = document.getElementById("roleField");
+  const doctorExtras = document.getElementById("doctorExtras");
+  document.querySelectorAll(".seg-btn").forEach(btn=>{
+    btn.addEventListener("click", ()=>{
+      document.querySelectorAll(".seg-btn").forEach(b=>b.classList.remove("active"));
+      btn.classList.add("active");
+      const role = btn.getAttribute("data-role");
+      roleField.value = role;
+      doctorExtras.style.display = (role === "doctor") ? "block" : "none";
+      const regBtn = document.getElementById("registerBtn");
+      if (regBtn) regBtn.setAttribute("href", "/register/?role=" + role);
+    });
+  });
+
+  // show/hide password
+  const pw = document.getElementById("password");
+  const toggle = document.getElementById("togglePw");
+  toggle.addEventListener("click", ()=>{
+    pw.type = pw.type === "password" ? "text" : "password";
+  });
+
+  // Caps lock warning
+  const capsWarn = document.getElementById("capsWarn");
+  pw.addEventListener("keyup", (e)=>{
+    const caps = e.getModifierState && e.getModifierState("CapsLock");
+    capsWarn.style.display = caps ? "block" : "none";
+  });
+
+  // Consent modal
+  const openConsent = document.getElementById("openConsent");
+  if(openConsent){
+    openConsent.addEventListener("click", (e)=>{
+      e.preventDefault();
+      window.__openModal && window.__openModal("consentModal");
+      // Fallback: if Bootstrap events are not fired (edge cases), still enable after open.
+      setTimeout(()=>{ try{ markRead("hekimplus_read_consent"); refreshConsentUI(); }catch(_){} }, 150);
+    });
+  }
+
+  const openKvkk = document.getElementById("openKvkk");
+  if(openKvkk){
+    openKvkk.addEventListener("click", (e)=>{
+      e.preventDefault();
+      window.__openModal && window.__openModal("kvkkModal");
+      setTimeout(()=>{ try{ markRead("hekimplus_read_kvkk"); refreshConsentUI(); }catch(_){} }, 150);
+    });
+  }
+
+  // Consent gating: two independent checkboxes, enabled only after their texts are opened
+  const consentAck = document.getElementById("consentAck");
+  const kvkkAck = document.getElementById("kvkkAck");
+  const readState = document.getElementById("readState");
+
+  // Some browsers / privacy modes can block sessionStorage.
+  // Use an in-memory fallback + localStorage when available.
+  window.__hpReads = window.__hpReads || {};
+  const markRead = (key)=>{
+    window.__hpReads[key] = true;
+    try{ sessionStorage.setItem(key, "1"); }catch(e){}
+    try{ localStorage.setItem(key, "1"); }catch(e){}
+  };
+  const isRead = (key)=>{
+    if(window.__hpReads[key]) return true;
+    try{ if(sessionStorage.getItem(key) === "1") return true; }catch(e){}
+    try{ if(localStorage.getItem(key) === "1") return true; }catch(e){}
+    return false;
+  };
+
+  function refreshConsentUI(){
+    const c = isRead("hekimplus_read_consent");
+    const k = isRead("hekimplus_read_kvkk");
+
+    if(consentAck){ consentAck.disabled = !c; }
+    if(kvkkAck){ kvkkAck.disabled = !k; }
+
+    if(readState){
+      if(c && k) readState.textContent = "Metinler görüntülendi ✅ Şimdi iki onayı da işaretleyin.";
+      else if(c && !k) readState.textContent = "KVKK Aydınlatma Metni’ni görüntüleyin…";
+      else if(!c && k) readState.textContent = "Açık Rıza Metni’ni görüntüleyin…";
+      else readState.textContent = "Önce iki metni de görüntüleyin…";
+    }
+  }
+  refreshConsentUI();
+
+  // Mark as read when modals are shown
+  const consentModal = document.getElementById("consentModal");
+  if(consentModal){
+    consentModal.addEventListener("shown.bs.modal", ()=>{ markRead("hekimplus_read_consent"); refreshConsentUI(); });
+  }
+  const kvkkModal = document.getElementById("kvkkModal");
+  if(kvkkModal){
+    kvkkModal.addEventListener("shown.bs.modal", ()=>{ markRead("hekimplus_read_kvkk"); refreshConsentUI(); });
+  }
+
+  // Lightweight client-side guard (server-side is authoritative)
+  const loginBtn = document.getElementById("loginBtn");
+  if(loginBtn){
+    loginBtn.addEventListener("click", (e)=>{
+      refreshConsentUI();
+      const c = isRead("hekimplus_read_consent");
+      const k = isRead("hekimplus_read_kvkk");
+      if(!c || !k){
+        e.preventDefault();
+        window.__toast && window.__toast("Devam etmek için önce Açık Rıza ve KVKK metinlerini görüntüleyin.", "warn");
+        return;
+      }
+      if(!consentAck?.checked || !kvkkAck?.checked){
+        e.preventDefault();
+        window.__toast && window.__toast("Devam etmek için iki onayı da işaretlemeniz gerekir.", "warn");
+      }
+    });
+  }
+})();
+</script>
+{% endblock %}

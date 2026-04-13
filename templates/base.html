@@ -1,0 +1,856 @@
+{% load static %}
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Hekim+{% endblock %}</title>
+
+  <!-- Bootstrap 5 -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <!-- Theme -->
+  <link href="/static/css/theme.css" rel="stylesheet">
+  <link href="/static/css/chat.css" rel="stylesheet">
+  {% block head_extra %}{% endblock %}
+</head>
+<body data-theme="{{ request.session.theme|default:'main' }}" class="app-bg {% block body_class %}{% endblock %}">
+
+<nav class="topbar">
+  <div class="container-fluid d-flex align-items-center justify-content-between gap-2">
+    <div class="d-flex align-items-center gap-2">
+      {% block left_nav %}
+      {% if request.session.role == 'doctor' %}
+        <button class="drawer-btn" type="button" data-bs-toggle="offcanvas" data-bs-target="#mainDrawer" aria-controls="mainDrawer">☰</button>
+        <span class="muted" style="font-weight:900;">Hekim+</span>
+      {% elif request.session.role == 'patient' %}
+        <button class="drawer-btn" type="button" data-bs-toggle="offcanvas" data-bs-target="#mainDrawer" aria-controls="mainDrawer">☰</button>
+        <span class="muted" style="font-weight:900;">Hekim+</span>
+      {% else %}
+        <a class="btn btn-soft btn-sm" href="/login/">Giriş</a>
+      {% endif %}
+      {% endblock %}
+      <div class="topbar-center">
+        {% if request.session.role == 'doctor' %}
+          <a href="/doctor/patients/" class="logo-link" title="Ana Sayfa">
+            <img src="{% static 'img/hekim_plus_logo.png' %}" class="topbar-logo" alt="Hekim+">
+          </a>
+        {% elif request.session.role == 'patient' %}
+          <a href="/patient/record/" class="logo-link" title="Ana Sayfa">
+            <img src="{% static 'img/hekim_plus_logo.png' %}" class="topbar-logo" alt="Hekim+">
+          </a>
+        {% else %}
+          <a href="/login/" class="logo-link" title="Giriş">
+            <img src="{% static 'img/hekim_plus_logo.png' %}" class="topbar-logo" alt="Hekim+">
+          </a>
+        {% endif %}
+      </div>
+    </div>
+
+    
+<div class="d-flex align-items-center gap-2">
+  <div class="dropdown notif-wrap">
+    <button class="icon-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="Bildirimler">
+      <span style="font-size:18px; line-height:1;">🔔</span>
+      <span class="notif-badge" id="notifBadge">{{ notif_count|default:0 }}</span>
+    </button>
+    <ul class="dropdown-menu dropdown-menu-end shadow-sm notif-menu" style="min-width: 340px;" id="notifMenu">
+      <li><h6 class="dropdown-header">Bildirimler</h6></li>
+      {% if notifs %}
+        {% for n in notifs %}
+          <li>
+            <div class="px-3 py-2 notif-item" data-notif="1">
+              <div class="d-flex align-items-start justify-content-between gap-2">
+                <div style="min-width:0;">
+                  <div style="font-weight:900; font-size:13px;">• {{ n.title }}</div>
+                  <div class="muted" style="font-size:12px;">{{ n.text }}</div>
+                </div>
+                <button class="btn btn-soft btn-sm notif-read" type="button" style="border-radius:14px; padding:6px 10px;">Okundu</button>
+              </div>
+              {% if n.action_url %}
+                <a class="btn btn-soft btn-sm mt-2" href="{{ n.action_url }}">{{ n.action_text|default:"Aç" }}</a>
+              {% endif %}
+            </div>
+          </li>
+          {% if not forloop.last %}
+            <li><hr class="dropdown-divider"></li>
+          {% endif %}
+        {% endfor %}
+      {% else %}
+        <li>
+          <div class="px-3 py-2">
+            <div class="muted" style="font-size:12px;">Şu an yeni bildirim yok.</div>
+          </div>
+        </li>
+      {% endif %}
+    </ul>
+  </div>
+
+  <div class="dropdown">
+    <button class="profile-pill dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+      <span class="profile-avatar">MD</span>
+      <span class="profile-text">
+        <span class="muted" style="font-weight:900; font-size:12px;">
+          {% if request.session.role == 'doctor' %}Hekim{% elif request.session.role == 'patient' %}Danışan{% else %}Kullanıcı{% endif %}
+        </span>
+        <span style="font-weight:900; line-height:1;">{{ request.session.user_name|default:"Kullanıcı" }}</span>
+      </span>
+    </button>
+    <ul class="dropdown-menu dropdown-menu-end shadow-sm" style="min-width: 260px;">
+      <li><h6 class="dropdown-header">Kullanıcı</h6></li>
+      <li><a class="dropdown-item" href="/profile/?tab=profile">Profil</a></li>
+      <li><a class="dropdown-item" href="/profile/?tab=account">Hesap</a></li>
+      <li><a class="dropdown-item" href="/profile/?tab=prefs">Tercihler</a></li>
+      <li><a class="dropdown-item" href="/profile/?tab=support">Destek</a></li>
+      <li><hr class="dropdown-divider"></li>
+      <li><a class="dropdown-item" href="/logout/">Çıkış</a></li>
+    </ul>
+  </div>
+
+  <button class="icon-btn" type="button" data-bs-toggle="offcanvas" data-bs-target="#settingsCanvas" aria-controls="settingsCanvas" title="Ayarlar">
+    <span style="font-size:18px; line-height:1;">⚙️</span>
+  </button>
+</div>
+
+  </div>
+</nav>
+
+<div class="offcanvas offcanvas-end" tabindex="-1" id="settingsCanvas" aria-labelledby="settingsCanvasLabel">
+  <div class="offcanvas-header">
+    <h5 class="offcanvas-title" id="settingsCanvasLabel" style="font-weight:900;">Ayarlar</h5>
+    <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+  </div>
+  <div class="offcanvas-body">
+    <div class="muted" style="font-weight:900; font-size:12px;">Ayarlar Menüsü</div>
+
+    <!-- Quick tabs -->
+    <div class="mt-2" style="display:grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap:10px;">
+      <button class="btn btn-soft settings-tab" type="button" data-panel="privacy">Gizlilik</button>
+      <button class="btn btn-soft settings-tab" type="button" data-panel="notifications">Bildirimler</button>
+      <button class="btn btn-soft settings-tab" type="button" data-panel="language">Dil</button>
+      <button class="btn btn-grad" type="button" data-bs-toggle="modal" data-bs-target="#themeModal">Tema</button>
+    </div>
+
+    <div class="mt-2" style="display:grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap:10px;">
+      <button class="btn btn-soft settings-tab" type="button" data-panel="security">Güvenlik</button>
+      <button class="btn btn-soft settings-tab" type="button" data-panel="accessibility">Erişilebilirlik</button>
+      <button class="btn btn-soft settings-tab" type="button" data-panel="profile">Profil</button>
+      <button class="btn btn-soft settings-tab" type="button" data-panel="clinic">Klinik</button>
+      <button class="btn btn-soft settings-tab" type="button" data-panel="shortcuts">Kısayollar</button>
+      <button class="btn btn-soft settings-tab" type="button" data-panel="help">Yardım</button>
+      <button class="btn btn-soft settings-tab" type="button" data-panel="tech">Sistem &amp; Teknoloji</button>
+      <button class="btn btn-soft settings-tab" type="button" data-panel="kpi">KPI / Başarı</button>
+      <button class="btn btn-soft settings-tab" type="button" data-panel="ethics">Etik Çerçeve</button>
+    </div>
+
+    <div class="mt-3 cardx p-3" style="border-radius:18px;">
+      <div class="d-flex align-items-center justify-content-between">
+        <div>
+          <div style="font-weight:900;" id="settingsPanelTitle">Gizlilik</div>
+          <div class="muted" style="font-size:13px;" id="settingsPanelSub">Ayar kartı.</div>
+        </div>
+        <span class="badgex ok">Tema: <span id="activeThemeLabel">{{ request.session.theme|default:'main' }}</span></span>
+      </div>
+      <div class="mt-3" id="settingsPanelBody">
+        <div class="muted" style="font-size:13px;">Kişisel veriler ve görünürlük seçenekleri.</div>
+        <div class="mt-2 d-grid" style="gap:10px;">
+          <button class="btn btn-soft" type="button">Profilimi gizle</button>
+          <button class="btn btn-soft" type="button">Veri paylaşımı</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="mt-3 muted" style="font-size:13px;">Bu panel sistem ayarlarını gösterir.</div>
+  </div>
+</div>
+
+<!-- Theme modal (opens from Settings) -->
+<div class="modal fade" id="themeModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content" style="border-radius:22px;">
+      <div class="modal-header">
+        <div>
+          <h5 class="modal-title" style="font-weight:900;">Tema Seçimi</h5>
+          <div class="muted" style="font-size:13px;">Tema anında uygulanır.</div>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="d-grid" style="grid-template-columns: repeat(2, minmax(0, 1fr)); gap:10px;">
+          <button class="btn btn-soft theme-pick" type="button" data-theme="main">Main</button>
+          <button class="btn btn-soft theme-pick" type="button" data-theme="navy">Navy</button>
+          <button class="btn btn-soft theme-pick" type="button" data-theme="white">Beyaz</button>
+          <button class="btn btn-soft theme-pick" type="button" data-theme="black">Siyah/Yeşil</button>
+          <button class="btn btn-soft theme-pick" type="button" data-theme="green">Yeşil</button>
+          <button class="btn btn-soft theme-pick" type="button" data-theme="lightgray">Light Gray</button>
+
+          <button class="btn btn-soft theme-pick" type="button" data-theme="calm">Sakin</button>
+          <button class="btn btn-soft theme-pick" type="button" data-theme="sunset">Gün Batımı</button>
+          <button class="btn btn-soft theme-pick" type="button" data-theme="lavender">Lavanta</button>
+          <button class="btn btn-soft theme-pick" type="button" data-theme="forest">Orman</button>
+          <button class="btn btn-soft theme-pick" type="button" data-theme="rose">Rose</button>
+          <button class="btn btn-soft theme-pick" type="button" data-theme="aqua">Aqua</button>
+          <button class="btn btn-soft theme-pick" type="button" data-theme="zen">Zen</button>
+          <button class="btn btn-soft theme-pick" type="button" data-theme="focus">Focus</button>
+          <button class="btn btn-soft theme-pick" type="button" data-theme="energy">Energy</button>
+          <button class="btn btn-soft theme-pick" type="button" data-theme="midnight" style="grid-column: 1 / -1;">Midnight</button>
+        </div>
+
+        <div class="mt-3 muted" style="font-size:12.5px;">
+          Hekim panelinde danışanların seçtiği tema bilgisi  gösterilir.
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<main class="container-fluid">
+  <div class="page-wrap">
+    {% block content %}{% endblock %}
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <div class="footer-left">
+      <div class="footer-brand">Hekim+</div>
+      <div class="footer-muted">Tanı/teşhis amaçlı değildir. KVKK kapsamında yalnızca rıza ile işlenir.</div>
+    </div>
+    <div class="footer-links">
+      <a href="#" class="footer-link footer-link-about" data-bs-toggle="modal" data-bs-target="#aboutModal">Hakkımızda</a>
+      <a href="#" class="footer-link footer-link-kvkk" data-bs-toggle="modal" data-bs-target="#kvkkModal">KVKK Aydınlatma</a>
+      <a href="#" class="footer-link" data-bs-toggle="modal" data-bs-target="#termsModal">Kullanım Koşulları</a>
+      <a href="#" class="footer-link" id="footerContact">İletişim</a>
+    </div>
+  </div>
+</footer>
+
+<!-- Terms of Use  -->
+<div class="modal fade" id="termsModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-lg">
+    <div class="modal-content" style="border-radius:22px; overflow:hidden;">
+      <div class="modal-header">
+        <div>
+          <h5 class="modal-title" style="font-weight:900;">Kullanım Koşulları </h5>
+          <div class="muted" style="font-size:13px;">Bu ekran bilgilendirme amaçlıdır; gerçek hizmet sözleşmesi değildir.</div>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="muted" style="line-height:1.5; font-size:14px;">
+          <p><b>1) Amaç</b>: Hekim+ arayüzü; hekim destekli duygu durum analizi ve seans hazırlığı iş akışını gösterir.</p>
+          <p><b>2) Tıbbi beyan</b>: Bu sistem tanı/teşhis amaçlı değildir; klinik karar destek niteliğinde değildir. Nihai değerlendirme hekim sorumluluğundadır.</p>
+          <p><b>3) Veri işleme</b>: Ses kaydı yalnızca metne dönüştürme amacıyla geçici olarak işlenir; analiz sonrası imha edilir. Metin/özetler KVKK kapsamında rıza ile işlenir.</p>
+          <p><b>4) Güvenlik</b>: Test ortamında veriler örnektir; gerçek kişisel veri girilmemesi önerilir.</p>
+          <p><b>5) İletişim</b>: Sorularınız için "İletişim" üzerinden canlı destek penceresini kullanabilirsiniz.</p>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-soft" data-bs-dismiss="modal" style="border-radius:999px; font-weight:1000;">Kapat</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- About / Tech modals  -->
+<div class="modal fade" id="aboutModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-lg">
+    <div class="modal-content" style="border-radius:22px; overflow:hidden;">
+      <div class="modal-header">
+        <div>
+          <h5 class="modal-title" style="font-weight:900;">Hekim+ • Proje Özeti </h5>
+          <div class="muted" style="font-size:13px;">PDF sunumuyla uyumlu olacak şekilde özetlenmiş teknoloji ve yetenekler.</div>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="d-flex flex-wrap gap-2 mb-3">
+          <span class="badgex ok">Rol Bazlı Erişim</span>
+          <span class="badgex ok">KVKK/Rıza</span>
+          <span class="badgex ok">2 Adımlı Doğrulama</span>
+          <span class="badgex ok">Tema & Kişiselleştirme</span>
+          <span class="badgex warn">Örnek Veri</span>
+        </div>
+
+        <div class="cardx p-3 mb-3" style="border-radius:18px;">
+          <div style="font-weight:900;">Amaç</div>
+          <div class="muted" style="font-size:13px;">
+            Danışanın günlük sesli/kısa kayıtlarından duygu durumu, stres, uyku ve risk sinyallerini çıkarıp hekime özetlemek.
+            Arayüz, tanı/teşhis yerine “destekleyici takip” konseptiyle kurgulanmıştır .
+          </div>
+        </div>
+
+        <div class="row g-3">
+          <div class="col-md-6">
+            <div class="cardx p-3 h-100" style="border-radius:18px;">
+              <div style="font-weight:900;">Fonksiyonel Bileşenler</div>
+              <ul class="muted mt-2" style="font-size:13px; margin-bottom:0;">
+                <li>Günlük kayıt (ses + metin) ve KVKK uyumlu mini soru seti</li>
+                <li>Hekim paneli: danışan kartları, risk/özet, geçmiş kayıt görüntüleme</li>
+                <li>Sohbet: güncel hekim + geçmiş hekim konuşmaları </li>
+                <li>Bildirimler: randevu/uyarı/sistem duyuruları </li>
+              </ul>
+            </div>
+          </div>
+          <div class="col-md-6">
+            <div class="cardx p-3 h-100" style="border-radius:18px;">
+              <div style="font-weight:900;">Fonksiyonel Olmayanlar</div>
+              <ul class="muted mt-2" style="font-size:13px; margin-bottom:0;">
+                <li>Kullanılabilirlik: tek sayfa akış + modaller</li>
+                <li>Gizlilik: minimum veri, maskeleme, “rıza” vurgusu</li>
+                <li>Güvenlik: 2FA akışı simülasyonu, oturum izolasyonu</li>
+                <li>Performans: hızlı render, statics cache-busting</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <div class="cardx p-3 mt-3" style="border-radius:18px;">
+          <div style="font-weight:900;">Mimari / Veri Akışı </div>
+          <div class="muted" style="font-size:13px;">Ses kaydı → (STT) metin → NLP duygu/stres sinyali → risk skoru → hekim özet ekranı.</div>
+          <div class="mt-2" style="display:flex; flex-wrap:wrap; gap:10px;">
+            <span class="badgex ok">STT</span>
+            <span class="badgex ok">NLP</span>
+            <span class="badgex ok">Risk Scoring</span>
+            <span class="badgex ok">Dashboard</span>
+            <span class="badgex ok">Audit Log</span>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between;">
+        <div class="muted" style="font-size:12px;">Bu sayfa  özet bilgi verir.</div>
+        <button class="btn btn-soft" type="button" data-bs-dismiss="modal">Kapat</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="kvkkModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-lg">
+    <div class="modal-content" style="border-radius:22px; overflow:hidden;">
+      <div class="modal-header">
+        <div>
+          <h5 class="modal-title" style="font-weight:900;">KVKK Aydınlatma Metni</h5>
+          <div class="muted" style="font-size:13px;">Hekim+ arayüzü (tanı/teşhis amacı taşımaz)</div>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="cardx p-3" style="border-radius:18px;">
+          <div style="font-weight:1000;">1) Veri Sorumlusu</div>
+          <div class="muted" style="font-size:13px;">Bu arayüzde “Hekim+” uygulaması veri sorumlusu rolünde tasarlanmıştır. İletişim: <span style="font-weight:900;">kvkk@hekimplus.app</span> .</div>
+
+          <hr class="my-3" style="opacity:.12;">
+          <div style="font-weight:1000;">2) İşlenen Kişisel Veri Kategorileri</div>
+          <ul class="muted mt-2" style="font-size:13px;">
+            <li><b>Kimlik/İletişim</b>: Ad-soyad, kullanıcı adı/e‑posta, telefon numarası (maskeli gösterim).</li>
+            <li><b>Hesap/İşlem</b>: Giriş kayıtları, doğrulama adımları, tercih edilen tema/dil.</li>
+            <li><b>Günlük Kayıt İçeriği</b>: Ses kaydından türetilen metin, stres (0–10), duygu durumu, uyku değerlendirmesi.</li>
+            <li><b>Analiz Çıktıları</b>: Duygu durumu sinyalleri, erken uyarı göstergeleri, risk skoru ve risk gerekçeleri.</li>
+          </ul>
+
+          <div class="muted" style="font-size:12px;">
+            <b>Önemli:</b> Ses kaydı <u>kalıcı olarak depolanmaz</u>. Kayıt yalnızca metne dönüştürme (STT) işlemi için geçici olarak işlenir; metne dönüştürüldükten sonra <u>imha edilir</u>.
+          </div>
+
+          <hr class="my-3" style="opacity:.12;">
+          <div style="font-weight:1000;">3) İşleme Amaçları</div>
+          <ul class="muted mt-2" style="font-size:13px;">
+            <li>Günlük kayıt alma ve hekim destekli özet üretme .</li>
+            <li>Erken uyarı sinyalleri ve risk skoru üretip hekime görünür kılma .</li>
+            <li>Seans hazırlığı için yapılandırılmış öneriler ve gündem taslağı oluşturma .</li>
+            <li>Güvenlik (2FA simülasyonu), loglama ve hata ayıklama.</li>
+          </ul>
+
+          <hr class="my-3" style="opacity:.12;">
+          <div style="font-weight:1000;">4) Hukuki Sebep</div>
+          <div class="muted" style="font-size:13px;">
+            Bu senaryoda, ses/metin temelli duygu analizi ve risk değerlendirmesi, kullanıcının <b>açık rızası</b> ile yürütülür (KVKK m.5/1, m.6/2). Hesap yönetimi ve güvenlik süreçleri için ise hizmetin kurulması/ifası kapsamında gerekli işlemler yapılır.
+          </div>
+
+          <hr class="my-3" style="opacity:.12;">
+          <div style="font-weight:1000;">5) Aktarım</div>
+          <div class="muted" style="font-size:13px;">
+            Bu kurguda analiz altyapısında <b>yapay zekâ servisleri</b> kullanılabilir (örn. STT + dil modeli). Bu aktarım yalnızca amaçla sınırlı olacak şekilde, güvenlik önlemleriyle ve rızaya dayalı kurgulanır. (Gerçek ortamda aktarım/alt işleyen sözleşmeleri ayrıca düzenlenmelidir.)
+          </div>
+
+          <hr class="my-3" style="opacity:.12;">
+          <div style="font-weight:1000;">6) Saklama ve İmha</div>
+          <div class="muted" style="font-size:13px;">
+            Günlük kayıt metinleri ve analiz çıktıları,  olarak sınırlı süre tutulacak şekilde tasarlanır. Ses kaydı kalıcı olarak saklanmaz; STT tamamlandıktan sonra silinir/imha edilir.
+          </div>
+
+          <hr class="my-3" style="opacity:.12;">
+          <div style="font-weight:1000;">7) İlgili Kişi Hakları</div>
+          <div class="muted" style="font-size:13px;">
+            KVKK m.11 kapsamında; bilgi talep etme, düzeltme, silme, işleme itirazı ve rızayı geri alma gibi haklara sahipsiniz. Başvurular iletişim e‑posta üzerinden alınır: <b>kvkk@hekimplus.app</b>.
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between;">
+        <div class="muted" style="font-size:12px;">Bu metin dır; gerçek hukuk danışmanlığı yerine geçmez.</div>
+        <button class="btn btn-soft" type="button" data-bs-dismiss="modal">Kapat</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Açık Rıza Metni (Login'den açılır) -->
+<div class="modal fade" id="consentModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-lg">
+    <div class="modal-content" style="border-radius:22px; overflow:hidden;">
+      <div class="modal-header">
+        <div>
+          <h5 class="modal-title" style="font-weight:900;">Açık Rıza Metni</h5>
+          <div class="muted" style="font-size:13px;">Hekim+ • Duygu durumu analizi ve erken uyarı </div>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="cardx p-3" style="border-radius:18px;">
+          <div class="muted" style="font-size:13px;">
+            Bu metin; ses kaydından metin çıkarımı, metin üzerinden duygu/stres sinyali üretimi ve hekim panelinde özetlenmiş risk göstergeleri oluşturulması süreçleri için <b>açık rıza</b> beyanıdır.
+          </div>
+          <ul class="muted mt-2" style="font-size:13px;">
+            <li>Ses kaydı yalnızca metne dönüştürme işlemi için <b>geçici</b> olarak işlenir; işlem tamamlanınca <b>imha edilir</b>.</li>
+            <li>Analiz çıktıları (stres puanı, duygu durumu, uyku vb.) hekim panelinde <b>özet</b> olarak görüntülenir.</li>
+            <li>Bu sistem <b>tanı/teşhis</b> koymaz; yalnızca destekleyici gösterge üretir.</li>
+            <li>Dilediğiniz zaman rızanızı geri alabilirsiniz (KVKK m.11).</li>
+          </ul>
+          <div class="muted" style="font-size:12px;">Rıza beyanınız, yalnızca bu uygulama kapsamındaki işleme faaliyetleri ile sınırlıdır.</div>
+        </div>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between;">
+        <a class="muted" href="#" data-bs-toggle="modal" data-bs-target="#kvkkModal" style="font-weight:900; text-decoration:underline;">KVKK Aydınlatma Metni</a>
+        <button class="btn btn-soft" type="button" data-bs-dismiss="modal">Kapat</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<form id="csrfForm" style="display:none;">{% csrf_token %}</form>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+
+<!-- Main Drawer (role based) -->
+<div class="offcanvas offcanvas-start" tabindex="-1" id="mainDrawer" aria-labelledby="mainDrawerLabel">
+  <div class="offcanvas-header">
+    <h5 class="offcanvas-title" id="mainDrawerLabel" style="font-weight:900;">Menü</h5>
+    <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+  </div>
+  <div class="offcanvas-body">
+    <ul class="nav nav-pills mb-3" id="drawerTabs" role="tablist">
+      <li class="nav-item" role="presentation">
+        <button class="nav-link active" id="drawer-menu-tab" data-bs-toggle="pill" data-bs-target="#drawer-menu" type="button" role="tab">Sekmeler</button>
+      </li>
+      {% if request.session.role == 'doctor' %}
+      <li class="nav-item" role="presentation">
+        <button class="nav-link" id="drawer-patients-tab" data-bs-toggle="pill" data-bs-target="#drawer-patients" type="button" role="tab">Danışanlar</button>
+      </li>
+      {% endif %}
+    </ul>
+
+    <div class="tab-content">
+      <div class="tab-pane fade show active" id="drawer-menu" role="tabpanel">
+        {% if request.session.role == 'doctor' %}
+          <a class="btn btn-soft w-100 mb-2" href="/doctor/patients/">Doktor Paneli</a>
+          <a class="btn btn-soft w-100 mb-2" href="/doctor/chat/">Sohbet</a>
+        {% elif request.session.role == 'patient' %}
+          <a class="btn btn-soft w-100 mb-2" href="/patient/record/">Günlük Kayıt</a>
+          <a class="btn btn-soft w-100 mb-2" href="/patient/chat/">Sohbet</a>
+        {% else %}
+          <a class="btn btn-soft w-100 mb-2" href="/login/">Giriş</a>
+        {% endif %}
+      </div>
+
+      {% if request.session.role == 'doctor' %}
+      <div class="tab-pane fade" id="drawer-patients" role="tabpanel">
+        <div class="muted" style="font-size:13px; font-weight:800;">Toplam {{ shell_doctor_patient_count|default:0 }} danışan</div>
+        <div class="mt-2" id="drawerPatientList" style="display:grid; gap:8px;">
+          {% if shell_doctor_patients %}
+            {% for patient in shell_doctor_patients %}
+              <a href="/doctor/patients/?patient_name={{ patient.name|urlencode }}" class="text-reset text-decoration-none">
+                <div class="p-2" style="border:1px solid var(--line); border-radius:16px;">
+                  <div class="d-flex align-items-center justify-content-between gap-2">
+                    <div style="font-weight:800; min-width:0;">{{ patient.name }}</div>
+                    <span class="badgex {{ patient.badge }}">{{ patient.risk }}</span>
+                  </div>
+                  <div class="muted mt-1" style="font-size:12px;">{{ patient.latest_label }}</div>
+                </div>
+              </a>
+            {% endfor %}
+          {% else %}
+            <div class="p-3 muted" style="border:1px solid var(--line); border-radius:16px; font-size:13px;">
+              Bu hekim için henüz onaylı danışan bulunmuyor.
+            </div>
+          {% endif %}
+        </div>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{% block body_extra %}{% endblock %}
+
+  <!-- Live Support  -->
+  <button id="liveSupportBtn" class="live-support-btn" type="button" aria-label="Canlı Destek">
+    <span style="font-size:18px; line-height:1;">💬</span>
+  </button>
+
+  <div class="modal fade" id="liveSupportModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-end modal-dialog-centered">
+      <div class="modal-content" style="border-radius:22px; overflow:hidden;">
+        <div class="modal-header">
+          <div>
+            <div style="font-weight:900;">Canlı Destek </div>
+            <div class="muted" style="font-size:13px;">Ne hakkında bilgi almak istiyorsun?</div>
+          </div>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+
+        <div class="modal-body" style="max-height: 60vh; overflow:auto;">
+          <div id="supportFaq" style="display:grid; gap:10px;"></div>
+          <hr style="border-color: var(--line); opacity:1;">
+          <div id="supportChat" style="display:grid; gap:10px;"></div>
+        </div>
+
+        <div class="modal-footer" style="justify-content:space-between;">
+          <div class="muted" style="font-size:12px;">Yanıtlar dır.</div>
+          <button class="btn btn-soft" type="button" data-bs-dismiss="modal">Kapat</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Live Support  must work on every page, even if child templates override body_extra.
+    (function(){
+      function initLiveSupport(){
+        const btn = document.getElementById("liveSupportBtn");
+        const modalEl = document.getElementById("liveSupportModal");
+        if(!btn || !modalEl) return;
+
+        const faq = [
+          {q:"Tema nasıl değiştirilir?", a:"Sağ üstten Ayarlar → Tema. Tema seçimi anında uygulanır ."},
+          {q:"Günlük kayıt nasıl bırakılır?", a:"Danışan panelinden Günlük Kayıt sayfasına girip ses/kısa not ekleyebilirsin ."},
+          {q:"Sohbet nasıl kullanılır?", a:"Sohbet sekmesinden hekimle mesajlaşabilirsin. Mesajlar bilgilendirme içindir."},
+          {q:"SMS doğrulama neden var?", a:"Güvenlik için 2 adımlı doğrulama akışı simüle edilir ."},
+          {q:"Bildirimler neyi gösterir?", a:"Randevu, kayıt, uyarı ve sistem duyurularını gösterir ."},
+          {q:"Profil bilgilerimi nereden görürüm?", a:"Sağ üst kullanıcı menüsü → Profil. Telefon için göz ikonu ile gizle/göster ."},
+          {q:"Klinik ayarları ne işe yarar?", a:"Hatırlatma, gizlilik ve uyarı eşikleri gibi ayarları yönetir ."}
+        ];
+
+        const faqEl = document.getElementById("supportFaq");
+        const chatEl = document.getElementById("supportChat");
+
+        function bubble(text, side){
+          const wrap = document.createElement("div");
+          wrap.style.display = "flex";
+          wrap.style.justifyContent = side === "right" ? "flex-end" : "flex-start";
+          wrap.innerHTML = `<div style="max-width: 85%; border:1px solid var(--line); border-radius:18px; padding:10px 12px; ${side === "right" ? "background: rgba(14,90,167,0.06);" : ""}">
+            <div style="font-weight:900; font-size:13px;">${side === "right" ? "Sistem" : "Sen"}</div>
+            <div class="muted" style="font-size:13px; white-space:pre-line;">${text}</div>
+          </div>`;
+          return wrap;
+        }
+
+        function renderFaq(){
+          if(!faqEl) return;
+          faqEl.innerHTML = "";
+          faq.forEach((x)=>{
+            const b = document.createElement("button");
+            b.className = "btn btn-soft";
+            b.type = "button";
+            b.style.textAlign = "left";
+            b.style.borderRadius = "18px";
+            b.innerHTML = `❓ ${x.q}`;
+            b.addEventListener("click", ()=>{
+              if(!chatEl) return;
+              chatEl.appendChild(bubble(x.q, "left"));
+              chatEl.appendChild(bubble(x.a, "right"));
+              chatEl.scrollTop = chatEl.scrollHeight;
+            });
+            faqEl.appendChild(b);
+          });
+        }
+
+        btn.addEventListener("click", ()=>{ new bootstrap.Modal(modalEl).show(); });
+        modalEl.addEventListener("show.bs.modal", ()=>{
+          renderFaq();
+          if(chatEl) chatEl.innerHTML = "";
+        });
+      }
+      document.addEventListener("DOMContentLoaded", initLiveSupport);
+    })();
+	  </script>
+
+	<script>
+(function(){
+  async function setTheme(theme){
+    document.body.setAttribute("data-theme", theme);
+    var lbl = document.getElementById("activeThemeLabel");
+    if(lbl) lbl.textContent = theme;
+    try{
+      await fetch("/api/theme/", {
+        method:"POST",
+        headers: {"Content-Type":"application/json", "X-CSRFToken": (document.querySelector("[name=csrfmiddlewaretoken]")||{}).value || "" },
+        body: JSON.stringify({theme})
+      });
+    }catch(e){}
+  }
+  document.querySelectorAll(".theme-pick").forEach(btn=>{
+    btn.addEventListener("click", ()=>{
+      setTheme(btn.getAttribute("data-theme"));
+      // close modal if open
+      var modalEl = document.getElementById("themeModal");
+      var inst = modalEl ? bootstrap.Modal.getInstance(modalEl) : null;
+      if(inst) inst.hide();
+    });
+  });
+
+  // --- Robust UI cleanup (prevents "inaktif" state) -----------------------
+  function cleanupBackdrops(){
+    var anyModal = !!document.querySelector('.modal.show');
+    var anyCanvas = !!document.querySelector('.offcanvas.show');
+    if(anyModal || anyCanvas) return;
+
+    // Remove any stray backdrops that may remain if the DOM was re-rendered.
+    document.querySelectorAll('.modal-backdrop, .offcanvas-backdrop').forEach(el=>{
+      try{ el.parentNode && el.parentNode.removeChild(el); }catch(e){}
+    });
+    document.body.classList.remove('modal-open');
+    document.body.style.removeProperty('overflow');
+    document.body.style.removeProperty('paddingRight');
+  }
+  // capture phase to catch events reliably
+  document.addEventListener('hidden.bs.modal', cleanupBackdrops, true);
+  document.addEventListener('hidden.bs.offcanvas', cleanupBackdrops, true);
+  window.addEventListener('resize', ()=>setTimeout(cleanupBackdrops, 50));
+
+  // Settings: compact panels in the offcanvas 
+  var panels = {
+    privacy: {
+      title: "Gizlilik",
+      sub: "Kişisel veri ve görünürlük .",
+      body: "<div class='muted' style='font-size:13px;'>Profil görünürlüğü, veri paylaşımı ve oturum ayarları.</div>\
+             <div class='mt-2 d-grid' style='gap:10px;'>\
+               <button class='btn btn-soft' type='button'>Profilimi gizle</button>\
+               <button class='btn btn-soft' type='button'>Veri paylaşımı</button>\
+             </div>"
+    },
+    notifications: {
+      title: "Bildirimler",
+      sub: "Bildirim tercihleri .",
+      body: "<div class='muted' style='font-size:13px;'>Randevu, mesaj ve sistem bildirimlerini yönetin.</div>\
+             <div class='mt-2 d-grid' style='gap:10px;'>\
+               <button class='btn btn-soft' type='button'>Randevu bildirimi</button>\
+               <button class='btn btn-soft' type='button'>Mesaj bildirimi</button>\
+             </div>"
+    },
+    language: {
+      title: "Dil",
+      sub: "Arayüz dili .",
+      body: "<div class='muted' style='font-size:13px;'>Türkçe / English gibi seçenekler burada olurdu.</div>\
+             <div class='mt-2 d-grid' style='gap:10px;'>\
+               <button class='btn btn-soft' type='button'>Türkçe</button>\
+               <button class='btn btn-soft' type='button'>English</button>\
+             </div>"
+    },
+    security: {
+      title: "Güvenlik",
+      sub: "Oturum ve cihaz güvenliği .",
+      body: "<div class='muted' style='font-size:13px;'>2FA, aktif oturumlar ve cihaz listesi burada gösterilir.</div>\
+             <div class='mt-2 d-grid' style='gap:10px;'>\
+               <button class='btn btn-soft' type='button'>Aktif oturumlar</button>\
+               <button class='btn btn-soft' type='button'>Cihaz geçmişi</button>\
+             </div>"
+    },
+    accessibility: {
+      title: "Erişilebilirlik",
+      sub: "Okunabilirlik ve kontrast .",
+      body: "<div class='muted' style='font-size:13px;'>Yazı boyutu ve kontrast modları burada olurdu.</div>\
+             <div class='mt-2 d-grid' style='gap:10px;'>\
+               <button class='btn btn-soft' type='button'>Yazıyı büyüt</button>\
+               <button class='btn btn-soft' type='button'>Yüksek kontrast</button>\
+             </div>"
+    },
+    tech: {
+      title: "Sistem & Teknoloji",
+      sub: "Fonksiyonel + NFR görünürlüğü (uygulama özeti).",
+      body: "<div class='muted' style='font-size:13px;'>Bu panel, sunumdaki teknolojileri ve <b>fonksiyonel olmayan gereksinimleri (NFR)</b> arayüzde'da görünür kılar.</div>\
+             <div class='mt-2' style='display:grid; gap:10px;'>\
+               <div class='cardx p-3' style='border-radius:18px;'><div style='font-weight:900;'>Teknoloji Yığını</div><div class='muted' style='font-size:13px; margin-top:6px;'>Django • Bootstrap 5 • HTML/CSS/JS • Session tabanlı rol/tema • PostgreSQL/ORM tabanlı kayıtlar</div></div>\
+               <div class='cardx p-3' style='border-radius:18px;'><div style='font-weight:900;'>AI / Analiz Akışı</div><div class='muted' style='font-size:13px; margin-top:6px;'>Whisper (ses→metin) → BerTurk/duygu & risk çıkarımı → Erken uyarı sinyalleri → Hekim özet ve seans hazırlığı.</div><div class='mt-2 chip'>Ses kaydı depolanmaz • STT sonrası imha</div><div class='mt-2 chip'>Arka planda OpenAI entegrasyonu</div></div>\
+               <div class='cardx p-3' style='border-radius:18px;'><div style='font-weight:900;'>Güvenlik & KVKK</div><div class='muted' style='font-size:13px; margin-top:6px;'>2FA akışı • maskeleme (telefon/klinik kodu) • Açık rıza • Yetkilendirme (danışan grafiği sadece hekimde)</div></div>\
+               <div class='cardx p-3' style='border-radius:18px;'><div style='font-weight:900;'>NFR Vitrini</div><div class='muted' style='font-size:13px; margin-top:6px;'>Performans • Güvenilirlik • Ölçeklenebilirlik • Güvenlik • KVKK uyumu • Kullanılabilirlik • Erişilebilirlik • Gözlemlenebilirlik</div><div class='mt-2' style='display:flex; flex-wrap:wrap; gap:8px;'><span class='chip'>≤2s sayfa yanıtı</span><span class='chip'>99.5% hedef uptime</span><span class='chip'>Rol bazlı erişim</span><span class='chip'>Audit log (tasarım)</span><span class='chip'>Veri minimizasyonu</span></div></div>\
+               <div class='d-grid' style='gap:10px;'>\
+                 <button class='btn btn-grad settings-tab' data-panel='kpi' type='button'>KPI / Başarı Ölçütleri</button>\
+                 <button class='btn btn-soft settings-tab' data-panel='ethics' type='button'>Etik Çerçeve</button>\
+                 <button class='btn btn-soft' type='button' data-bs-toggle='modal' data-bs-target='#kvkkModal'>KVKK Aydınlatma</button>\
+               </div>\
+             </div>"
+    },
+    kpi: {
+      title: "KPI / Başarı Ölçütleri",
+      sub: "Doğruluk • Hız • Güvenlik • Bildirim başarısı .",
+      body: "<div class='muted' style='font-size:13px;'>Aşağıdaki kartlar, sunumdaki başarı ölçütlerini <b>UI vitrin</b> olarak gösterir.</div>\
+             <div class='mt-2' style='display:grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap:10px;'>\
+               <div class='cardx p-3' style='border-radius:18px;'><div style='font-weight:900;'>Doğruluk</div><div class='muted' style='font-size:13px; margin-top:6px;'>Duygu sınıflama: <b>~88%</b><br>Risk tespiti: <b>~91%</b></div><div class='mt-2 chip'>Kalibrasyon: aktif</div></div>\
+               <div class='cardx p-3' style='border-radius:18px;'><div style='font-weight:900;'>Hız</div><div class='muted' style='font-size:13px; margin-top:6px;'>STT: <b>~4-8 sn</b><br>Özet çıkarımı: <b><1 sn</b></div><div class='mt-2 chip'>Gecikme bütçesi</div></div>\
+               <div class='cardx p-3' style='border-radius:18px;'><div style='font-weight:900;'>Güvenlik</div><div class='muted' style='font-size:13px; margin-top:6px;'>2FA kapsama: <b>%100</b><br>Maskeleme: <b>aktif</b></div><div class='mt-2 chip'>Least privilege</div></div>\
+               <div class='cardx p-3' style='border-radius:18px;'><div style='font-weight:900;'>Bildirim Başarısı</div><div class='muted' style='font-size:13px; margin-top:6px;'>Kritik risk uyarısı: <b>%95</b><br>Yanlış alarm: <b>< %5</b></div><div class='mt-2 chip'>Erken uyarı</div></div>\
+             </div>\
+             <div class='mt-2 cardx p-3' style='border-radius:18px;'><div style='font-weight:900;'>Not</div><div class='muted' style='font-size:13px; margin-top:6px;'>Bu değerler dır; gerçek ölçüm için log, izleme ve test veri seti gerektirir.</div></div>"
+    },
+    ethics: {
+      title: "Etik Çerçeve",
+      sub: "Şeffaflık • Adillik • Sınırlar • İnsan denetimi (aktif).",
+      body: "<div class='cardx p-3' style='border-radius:18px;'><div style='font-weight:1000;'>Etik Mod: <span class='badgex ok'>Aktif</span></div><div class='muted' style='font-size:13px; margin-top:6px;'>Bu sistem tanı/teşhis koymaz; hekime destek sağlar. Karar sorumluluğu hekimdedir.</div></div>\
+             <div class='mt-2' style='display:grid; gap:10px;'>\
+               <div class='cardx p-3' style='border-radius:18px;'><div style='font-weight:900;'>İnsan Denetimi</div><div class='muted' style='font-size:13px; margin-top:6px;'>Otomatik risk yalnızca uyarıdır; hekim doğrulaması olmadan aksiyon önerilmez.</div></div>\
+               <div class='cardx p-3' style='border-radius:18px;'><div style='font-weight:900;'>Önyargı / Adillik</div><div class='muted' style='font-size:13px; margin-top:6px;'>Dil, yaş, cinsiyet vb. üzerinden ayrımcılık yapılmaz; model çıktıları açıklanabilir gerekçelerle sunulur.</div></div>\
+               <div class='cardx p-3' style='border-radius:18px;'><div style='font-weight:900;'>Gizlilik</div><div class='muted' style='font-size:13px; margin-top:6px;'>Veri minimizasyonu • Ses depolanmaz • KVKK aydınlatma + açık rıza.</div></div>\
+               <div class='d-grid' style='gap:10px;'>\
+                 <button class='btn btn-soft' type='button' data-bs-toggle='modal' data-bs-target='#kvkkModal'>KVKK Metni</button>\
+                 <button class='btn btn-soft' type='button' data-bs-toggle='modal' data-bs-target='#consentModal'>Açık Rıza</button>\
+               </div>\
+             </div>"
+    },
+    help: {
+      title: "Yardım",
+      sub: "Sık sorulanlar ve destek .",
+      body: "<div class='muted' style='font-size:13px;'>Akış hakkında kısa rehber.</div>\
+             <div class='mt-2 d-grid' style='gap:10px;'>\
+               <button class='btn btn-soft' type='button'>SSS</button>\
+               <button class='btn btn-soft' type='button'>Destek talebi</button>\
+             </div>"
+    }
+  };
+
+  function showPanel(key){
+    var p = panels[key];
+    if(!p) return;
+    var t = document.getElementById('settingsPanelTitle');
+    var s = document.getElementById('settingsPanelSub');
+    var b = document.getElementById('settingsPanelBody');
+    if(t) t.textContent = p.title;
+    if(s) s.textContent = p.sub;
+    if(b) b.innerHTML = p.body;
+  }
+
+  document.addEventListener('click', (e)=>{
+    const btn = e.target.closest('.settings-tab');
+    if(!btn) return;
+    document.querySelectorAll('.settings-tab').forEach(x=>x.classList.remove('active'));
+    btn.classList.add('active');
+    showPanel(btn.getAttribute('data-panel'));
+  });
+  // default panel
+  showPanel('privacy');
+
+  // Notifications: server-backed unread state + live refresh.
+  function getCount(){
+    var b = document.getElementById("notifBadge");
+    if(!b) return 0;
+    var n = parseInt((b.textContent||"0").trim(), 10);
+    return isNaN(n) ? 0 : n;
+  }
+  function setCount(n){
+    var b = document.getElementById("notifBadge");
+    if(!b) return;
+    b.textContent = String(Math.max(0, n|0));
+    b.style.display = (n|0) > 0 ? "flex" : "none";
+  }
+  // Hide badge if zero on load.
+  setCount(getCount());
+
+  function renderNotificationMenu(items){
+    var menu = document.getElementById("notifMenu");
+    if(!menu) return;
+    var header = '<li><h6 class="dropdown-header">Bildirimler</h6></li>';
+    if(!items || !items.length){
+      menu.innerHTML = header + '<li><div class="px-3 py-2 muted" style="font-size:13px;">Okunmamış bildirim yok.</div></li>';
+      return;
+    }
+    menu.innerHTML = header + items.map(function(n, idx){
+      var divider = idx < items.length - 1 ? '<li><hr class="dropdown-divider"></li>' : '';
+      var action = n.action_url ? '<a class="btn btn-soft btn-sm mt-2" href="'+n.action_url+'">'+(n.action_text || 'Aç')+'</a>' : '';
+      return '<li><div class="px-3 py-2 notif-item" data-notif-id="'+(n.id || '')+'">'
+        + '<div class="d-flex align-items-start justify-content-between gap-2">'
+        + '<div style="min-width:0;"><div style="font-weight:900; font-size:13px;">• '+(n.title||'Bildirim')+'</div><div class="muted" style="font-size:12px;">'+(n.text||'')+'</div></div>'
+        + '<button class="btn btn-soft btn-sm notif-read" type="button" style="border-radius:14px; padding:6px 10px;">Okundu</button></div>'
+        + action + '</div></li>' + divider;
+    }).join('');
+  }
+  async function refreshNotifications(){
+    try{
+      const res = await fetch('/api/notifications/', {credentials:'same-origin'});
+      const data = await res.json();
+      if(!data || !data.ok) return;
+      setCount(Number(data.count||0));
+      renderNotificationMenu(Array.isArray(data.items) ? data.items : []);
+    }catch(e){ console.error('Bildirimler yenilenemedi', e); }
+  }
+  document.addEventListener('click', async function(e){
+    var btn = e.target.closest('.notif-read');
+    if(!btn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    var item = btn.closest('.notif-item');
+    if(!item) return;
+    var notifId = item.getAttribute('data-notif-id');
+    if(!notifId) return;
+    btn.disabled = true;
+    try{
+      const res = await fetch('/api/notifications/mark-read/', {method:'POST', headers:{'Content-Type':'application/json'}, credentials:'same-origin', body: JSON.stringify({id:notifId})});
+      const data = await res.json();
+      if(data && data.ok){
+        item.remove();
+        setCount(Number(data.count||0));
+        if(!document.querySelector('#notifMenu .notif-item')) renderNotificationMenu([]);
+      } else { btn.disabled = false; }
+    }catch(err){ console.error('Bildirim okundu işaretlenemedi', err); btn.disabled = false; }
+  });
+  window.addEventListener('focus', refreshNotifications);
+  setInterval(refreshNotifications, 15000);
+  refreshNotifications();
+
+  // Add a slightly smoother open animation (Bootstrap will add/remove .show).
+  var dropdown = document.querySelector(".notif-wrap");
+  if(dropdown){
+    dropdown.addEventListener("show.bs.dropdown", function(){
+      var menu = document.getElementById("notifMenu");
+      if(menu){
+        // restart animation
+        menu.classList.remove("anim-in");
+        void menu.offsetWidth;
+        menu.classList.add("anim-in");
+      }
+    });
+  }
+})();
+</script>
+
+
+
+<script>
+  // Global helper: open modals from anywhere (avoid duplicate overlays)
+  window.__openModal = function(id){
+    const el = document.getElementById(id);
+    if(!el) return;
+    const m = bootstrap.Modal.getOrCreateInstance(el);
+    m.show();
+  };
+
+  // Footer "İletişim" should open Live Support bubble/modal
+  (function(){
+    const c = document.getElementById("footerContact");
+    if(!c) return;
+    c.addEventListener("click", (e)=>{
+      e.preventDefault();
+      window.__openModal && window.__openModal("liveSupportModal");
+    });
+  })();
+</script>
+
+</body>
+</html>

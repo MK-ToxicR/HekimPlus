@@ -1,0 +1,263 @@
+{% extends "base.html" %}
+
+{% load static %}
+{% block title %}Danışan Günlük Kaydı • Hekim{% endblock %}
+
+{% block content %}
+<div class="d-flex align-items-start justify-content-between flex-wrap gap-2 mb-3">
+  <div>
+    <div class="muted" style="font-weight:800;">Hekim Paneli</div>
+    <h2 class="m-0" style="font-weight:900;">Danışan Günlük Kaydı</h2>
+    <div class="muted">Mikrofona tıkla: başla • tekrar tıkla: dur • sonra gönder.</div>
+  </div>
+  <div class="d-flex gap-2">
+    <button type="button" class="btn btn-soft" data-bs-toggle="modal" data-bs-target="#privacyModal">Gizlilik</button>
+  </div>
+</div>
+
+<div class="cardx">
+  <div class="cardx-head d-flex align-items-center justify-content-between">
+    <div>
+      <div class="muted" style="font-weight:900; font-size:12px;">Danışan:</div>
+      <div style="font-weight:900; font-size:18px;">{{ patient_name }}</div>
+    </div>
+    <span class="badgex ok" id="recBadge">Hazır</span>
+  </div>
+
+  <div class="cardx-body">
+    <div class="record-shell" style="display:grid; grid-template-columns: 140px minmax(0,1fr); gap:18px; align-items:stretch;">
+      <!-- Left stacked avatars (doctor + patient) -->
+      <div class="stack-avatars" style="display:flex; flex-direction:column; align-items:flex-start;" style="display:flex; flex-direction:column; align-items:flex-start; width:140px; flex:0 0 140px;">
+        <img class="avatar-photo" src="{% static 'img/doctor_avatar.png' %}?v={{ DOCTOR_AVATAR_V }}" alt="Hekim">
+        <div style="flex:1;"></div>
+        <img class="avatar-photo" src="{% static 'img/patient_avatar.png' %}?v={{ PATIENT_AVATAR_V }}" alt="Danışan">
+      </div>
+
+      <!-- Chat-like area -->
+      <div class="cardx" style="border-radius:18px; overflow:hidden; width:100%; min-width:0;">
+        <div class="chat-body" id="recordChat" style="min-height: 420px;">
+          <div class="chat-date">Bugün</div>
+          <div class="msg-row left">
+            <div class="bubble incoming">
+              Merhaba {{ patient_initials }}, bugün nasıl hissediyorsun?
+              <div class="msg-meta">09:40</div>
+            </div>
+          </div>
+
+          <div class="system-note">Not: Ses kaydı demo mantıkla simüle edilir. Gerçek sistemde STT sonucu buraya gelir.</div>
+        </div>
+
+        <!-- compose -->
+        <div class="chat-compose" style="gap:10px;">
+          <div class="d-flex flex-column" style="min-width:120px;">
+            <div class="muted" style="font-weight:900; font-size:12px;">Süre</div>
+            <div class="d-flex align-items-center gap-2">
+              <div id="recTimer" style="font-weight:900;">00:00</div>
+              <div id="analyzeSpinner" class="spinner-border spinner-border-sm" role="status" style="display:none;"></div>
+            </div>
+          </div>
+
+          <input id="recordText" class="compose-input" placeholder="İstersen bir not yazabilirsin..." />
+
+          <button id="micBtn" class="mic-btn" type="button" title="Mikrofon">🎤</button>
+          <button id="sendBtn" class="send-btn" type="button">Gönder</button>
+          <button id="resetBtn" class="btn btn-soft" type="button">Sıfırla</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="mt-3 p-3" style="border:1px solid var(--line); border-radius:16px; background: rgba(20,198,211,0.06);">
+      <div class="muted" style="font-weight:900; font-size:12px;">İPUCU</div>
+      <div class="muted" style="font-size:13px;">20–30 saniye yeterli. Örnek: “Bugün biraz kaygılıyım; uyku düzenim iyi değildi.”</div>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="privacyModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content" style="border-radius:18px; overflow:hidden;">
+      <div class="modal-header" style="background: var(--grad); color:#fff;">
+        <h5 class="modal-title" style="font-weight:900;">Gizlilik & Bilgilendirme</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <ul class="m-0">
+          <li>Kayıtlar şifreli saklanır.</li>
+          <li>Kayıtlarınızı sadece uzmanınız görür.</li>
+          <li>Sistem tanı koymaz; destekleyici analiz sağlar.</li>
+          <li>AI entegrasyonunda kimlik bilgileri maskelenir.</li>
+        </ul>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-soft" data-bs-dismiss="modal">Kapat</button>
+        <button type="button" class="btn btn-grad" data-bs-dismiss="modal">Anladım</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block body_extra %}
+<script>
+  let recording = false;
+  let sec = 0;
+  let timer = null;
+
+  const analyzeSpinner = document.getElementById("analyzeSpinner");
+  const recTimer = document.getElementById("recTimer");
+  const recBadge = document.getElementById("recBadge");
+  const micBtn = document.getElementById("micBtn");
+  const sendBtn = document.getElementById("sendBtn");
+  const resetBtn = document.getElementById("resetBtn");
+  const recordChat = document.getElementById("recordChat");
+  const recordText = document.getElementById("recordText");
+
+  function fmt(n){ return String(n).padStart(2,"0"); }
+  function renderTime(){
+    const m = Math.floor(sec/60);
+    const s = sec % 60;
+    recTimer.textContent = `${fmt(m)}:${fmt(s)}`;
+  }
+
+  function addOutgoing(text){
+    const row = document.createElement("div");
+    row.className = "msg-row right";
+    row.innerHTML = `
+      <div class="bubble outgoing">
+        ${text.replaceAll("<","&lt;").replaceAll(">","&gt;")}
+        <div class="msg-meta">${new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})}</div>
+      </div>
+    `;
+    recordChat.appendChild(row);
+    recordChat.scrollTop = recordChat.scrollHeight;
+  }
+
+  function addIncoming(text){
+    const row = document.createElement("div");
+    row.className = "msg-row left";
+    row.innerHTML = `
+      <div class="bubble incoming">
+        ${text}
+        <div class="msg-meta">${new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})}</div>
+      </div>
+    `;
+    recordChat.appendChild(row);
+    recordChat.scrollTop = recordChat.scrollHeight;
+  }
+
+  function start(){
+    recording = true;
+    micBtn.classList.add("rec");
+    recBadge.className = "badgex warn";
+    recBadge.textContent = "Kayıt Alınıyor";
+    sendBtn.style.display = "none";
+    resetBtn.style.display = "none";
+    timer = setInterval(() => { sec++; renderTime(); }, 1000);
+  }
+
+  function stop(){
+    recording = false;
+    micBtn.classList.remove("rec");
+    recBadge.className = "badgex ok";
+    recBadge.textContent = "Analiz Ediliyor...";
+
+    if(timer){ clearInterval(timer); timer = null; }
+
+    // spinner aç
+    analyzeSpinner.style.display = "inline-block";
+
+    // Demo: STT analizi gecikmesi simüle
+    setTimeout(() => {
+      analyzeSpinner.style.display = "none";
+      recBadge.className = "badgex ok";
+      recBadge.textContent = "Metin Hazır (Düzenleyebilirsin)";
+
+      const transcript = (sec > 3)
+        ? "Bugün biraz kaygılıyım. Uyku düzenim bozuldu ve gün içinde yorgun hissettim."
+        : "Kısa bir kayıt aldım.";
+
+      // ÖNEMLİ: chat'e otomatik basma -> input içine yaz
+      recordText.value = transcript;
+      recordText.focus();
+      recordText.setSelectionRange(recordText.value.length, recordText.value.length);
+    
+      // Kayıt durunca butonlar geri gelsin
+      sendBtn.style.display = "inline-block";
+      resetBtn.style.display = "inline-block";
+}, 900);
+  }
+
+  function resetAll(){
+    recording = false;
+    if(timer){ clearInterval(timer); timer = null; }
+    sec = 0; renderTime();
+
+    micBtn.classList.remove("rec");
+    analyzeSpinner.style.display = "none";
+    recBadge.className = "badgex ok";
+    recBadge.textContent = "Hazır";
+
+    recordText.value = "";
+    addIncoming("Kayıt sıfırlandı. Yeniden başlayabilirsin.");
+  }
+
+  micBtn.addEventListener("click", () => {
+    if(!recording){
+      // Start
+      if(sec === 0){
+        addIncoming("Kayıt başladı. Konuşabilirsin.");
+      }
+      start();
+    }else{
+      // Stop
+      stop();
+    }
+  });
+
+  function sendDraft(){
+    const t = (recordText.value || "").trim();
+    if(!t) return;
+    addOutgoing("✅ Gönderilen kayıt (metin): " + t);
+    recordText.value = "";
+    sendBtn.disabled = true;
+    recBadge.className = "badgex ok";
+    recBadge.textContent = "Gönderildi";
+    addIncoming("Kayıdını aldım. Teşekkür ederim. İstersen bugün 0–10 arası stres seviyeni yaz.");
+    setTimeout(() => { sendBtn.disabled = false; }, 800);
+  }
+
+  sendBtn.addEventListener("click", () => {
+    const text = (recordText.value || "").trim();
+    if(!text) return;
+
+    addOutgoing("🎙️ Ses Kaydı (metin): " + text);
+    recordText.value = "";
+
+    recBadge.className = "badgex ok";
+    recBadge.textContent = "Gönderildi";
+
+    addIncoming("Kayıdını aldım. Teşekkür ederim. İstersen bugün 0–10 arası stres seviyeni yaz.");
+
+    // kayıt sıfırlama (isteğe bağlı)
+    sec = 0;
+    renderTime();
+  });
+
+  recordText.addEventListener("keydown", (e) => {
+    if(e.key === "Enter"){
+      e.preventDefault();
+      sendBtn.click();
+    }
+  });
+
+  resetBtn.addEventListener("click", resetAll);
+  recordText.addEventListener("keydown", (e) => {
+    if(e.key === "Enter" && sendBtn.style.display !== "none"){
+      e.preventDefault();
+      sendDraft();
+    }
+  });
+
+  renderTime();
+</script>
+{% endblock %}

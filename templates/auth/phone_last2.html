@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Telefon Doğrulama • Hekim+{% endblock %}
+{% block body_class %}auth-page{% endblock %}
+{% block content %}
+<div style="width:100%; max-width:520px; padding:0 16px;">
+  <div class="cardx" style="border-radius:22px;">
+    <div class="cardx-body p-4 p-md-5">
+          <div class="d-flex align-items-center gap-3 mb-3">
+            <img src="{% static 'img/hekim_plus_logo.png' %}" alt="Hekim+" style="width:40px;height:40px;border-radius:14px;">
+            <div>
+              <div style="font-weight:1000; font-size:16px; line-height:1;">Telefon Onayı</div>
+              <div class="muted" style="font-weight:900;">{{ phone_masked }}</div>
+            </div>
+          </div>
+
+          {% if error %}
+            <div class="alert alert-danger" role="alert">{{ error }}</div>
+          {% else %}
+            <div class="alert alert-info" role="alert">
+              Güvenlik için kayıtlı telefon numaranızın <b>son 2 hanesini</b> girin.
+            </div>
+          {% endif %}
+
+          <form method="post" novalidate>
+            {% csrf_token %}
+            <div class="mb-3">
+              <label class="form-label" for="last2">Son 2 hane</label>
+              <input class="form-control" id="last2" name="last2" inputmode="numeric" autocomplete="one-time-code" maxlength="2" placeholder="••" required>
+              <div class="muted mt-1" style="font-size:12px;">Örn: 42</div>
+            </div>
+
+            <div class="d-flex justify-content-between align-items-center mb-3">
+              <a class="muted" href="/login/?role={{ role }}" style="font-weight:900;">Geri dön</a>
+              <span class="muted" style="font-weight:900; font-size:12px;">Adım 2 / 3</span>
+            </div>
+
+            <button class="btn btn-grad w-100" type="submit">Devam</button>
+          </form>
+    </div>
+  </div>
+</div>
+<script>
+document.getElementById("last2")?.focus();
+</script>
+{% endblock %}
