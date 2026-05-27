@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from django.db import transaction
 from django.db.models import Prefetch
 from rest_framework import status
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
@@ -24,11 +25,27 @@ from backend_data.utils import stable_id
 
 
 def _doctor_for_user(user: User) -> Doctor | None:
-    return Doctor.objects.filter(user=user).first() or Doctor.objects.filter(username=user.username).first()
+    """User → Doctor profile lookup.
+
+    P0 sıkılaştırması: username-fallback yalnız profili henüz bir User'a
+    bağlanmamış (orphan) Doctor satırlarını yakalar. Önceki sürümde başka
+    bir User'a bağlı, username'i de eşleşen bir Doctor satırı yanlış
+    sahibine dönebiliyordu. Migration 0006 sonrası fallback teorik olarak
+    ölü; defansif olarak tutuluyor.
+    """
+    return (
+        Doctor.objects.filter(user=user).first()
+        or Doctor.objects.filter(user__isnull=True, username=user.username).first()
+    )
 
 
 def _patient_for_user(user: User) -> Patient | None:
-    return Patient.objects.select_related('doctor').filter(user=user).first() or Patient.objects.select_related('doctor').filter(username=user.username).first()
+    """User → Patient profile lookup. _doctor_for_user ile aynı sıkılaştırma."""
+    qs = Patient.objects.select_related('doctor')
+    return (
+        qs.filter(user=user).first()
+        or qs.filter(user__isnull=True, username=user.username).first()
+    )
 
 
 def _analysis_prefetch() -> Prefetch:
@@ -99,8 +116,9 @@ class PatientScheduleAPIView(APIView):
     throttle_scope = 'schedule_write'
 
     def _get_patient_for_doctor(self, request, patient_key: str) -> Patient:
-        doctor = Doctor.objects.filter(user=request.user).first() or \
-                 Doctor.objects.filter(username=request.user.username).first()
+        # P0 sıkılaştırması: _doctor_for_user ile aynı kural — username-fallback
+        # yalnız orphan Doctor satırlarını yakalar.
+        doctor = _doctor_for_user(request.user)
         if not doctor:
             raise PermissionDenied('Doctor profile not found.')
         patient = Patient.objects.filter(doctor=doctor, username=patient_key).first()
@@ -116,21 +134,29 @@ class PatientScheduleAPIView(APIView):
         return Response({'schedule': PatientScheduleSerializer(schedule).data})
 
     def put(self, request, patient_key: str):
-        patient = self._get_patient_for_doctor(request, patient_key)
-        serializer = PatientScheduleSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        validated = serializer.validated_data
-        schedule, created = PatientSchedule.objects.update_or_create(
-            patient=patient,
-            defaults={
-                'id': stable_id('schedule', patient.id),
-                'frequency_kind': validated.get('frequency_kind', PatientSchedule.KIND_DAILY),
-                'frequency_value': validated.get('frequency_value', 1),
-                'reminder_hour': validated['reminder_hour'],
-                'active': validated.get('active', True),
-                'created_by': request.user,
-            },
-        )
+        # P0 sıkılaştırması: schedule upsert tek transaction içinde + Patient
+        # satırı select_for_update ile kilitlenir. İki paralel PUT (aynı doktor,
+        # aynı danışan) artık birbirini bekler — OneToOneField IntegrityError
+        # race'i kapanır.
+        with transaction.atomic():
+            patient = self._get_patient_for_doctor(request, patient_key)
+            # Kilit satırına dönmek için tek seferlik bir select_for_update.
+            Patient.objects.select_for_update().filter(pk=patient.pk).first()
+
+            serializer = PatientScheduleSerializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            validated = serializer.validated_data
+            schedule, created = PatientSchedule.objects.update_or_create(
+                patient=patient,
+                defaults={
+                    'id': stable_id('schedule', patient.id),
+                    'frequency_kind': validated.get('frequency_kind', PatientSchedule.KIND_DAILY),
+                    'frequency_value': validated.get('frequency_value', 1),
+                    'reminder_hour': validated['reminder_hour'],
+                    'active': validated.get('active', True),
+                    'created_by': request.user,
+                },
+            )
         return Response(
             {
                 'schedule': PatientScheduleSerializer(schedule).data,

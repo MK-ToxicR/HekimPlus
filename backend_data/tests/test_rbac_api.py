@@ -272,6 +272,88 @@ class RBACAPITests(TestCase):
         )
         self.assertEqual(owner_session.get(url).status_code, 200)
 
+    # P0#7 — Doctor/Patient lookup fallback only matches orphan profiles.
+    # Önceki sürümde, başka bir User'a bağlı bir Doctor profili — username'i
+    # de istek sahibi User ile aynı olursa — yanlış kişiye dönebiliyordu.
+    # Yeni kural: fallback yalnız `user__isnull=True` orphan profilleri yakalar.
+    def test_doctor_lookup_does_not_steal_other_users_linked_profile(self):
+        from backend_data.api_views import _doctor_for_user
+
+        # alice User'ı; hiç Doctor profili yok.
+        alice = User.objects.create_user(
+            username='alice_doctor',
+            password=self.password,
+            role=User.ROLE_DOCTOR,
+        )
+        # Mevcut self.doctor (Doctor A) zaten self.doctor_user'a bağlı; onu
+        # alice ile aynı username'e (alice_doctor) yeniden adlandırıp
+        # username collision'ı kuralım. self.doctor.user farklı User'a bağlı
+        # — fallback yanlış sahibine dönmemeli.
+        self.doctor.username = 'alice_doctor'
+        self.doctor.save(update_fields=['username'])
+
+        # Alice'in profili yok; fallback `user__isnull=True` aramadığı için
+        # self.doctor (bob'a bağlı) ona dönmemeli.
+        self.assertIsNone(
+            _doctor_for_user(alice),
+            'Fallback başka User\'a bağlı Doctor profilini yakalamamalı',
+        )
+
+        # Sanity: self.doctor hâlâ kendi sahibine doğru dönüyor (FK üzerinden).
+        self.assertEqual(_doctor_for_user(self.doctor_user), self.doctor)
+
+    def test_doctor_lookup_still_resolves_orphan_profile_by_username(self):
+        from backend_data.api_views import _doctor_for_user
+
+        orphan_user = User.objects.create_user(
+            username='orphan_doc',
+            password=self.password,
+            role=User.ROLE_DOCTOR,
+        )
+        # Orphan Doctor (henüz hiçbir User'a bağlı değil).
+        orphan_doctor = Doctor.objects.create(
+            id=stable_id('doctor', 'orphan_doc'),
+            user=None,
+            username='orphan_doc',
+            full_name='Dr Orphan',
+        )
+        # Fallback orphan'ı bulmalı.
+        self.assertEqual(_doctor_for_user(orphan_user), orphan_doctor)
+
+    # P0#6 — Schedule PUT atomic + select_for_update.
+    # True race testing thread-pool gerektirir; burada en azından happy path'in
+    # atomic blok içinde de çalıştığını doğruluyoruz (create → update aynı
+    # transaction semantiğiyle hatasız akar).
+    def test_doctor_schedule_put_create_then_update_is_idempotent(self):
+        client = self._jwt_client(self.doctor_user.username)
+        url = f'/api/v1/doctor/patients/{self.patient.username}/schedule/'
+
+        create_resp = client.put(
+            url,
+            {'frequency_kind': 'DAILY', 'frequency_value': 1, 'reminder_hour': '09:00', 'active': True},
+            format='json',
+        )
+        self.assertEqual(create_resp.status_code, 201, create_resp.content)
+        self.assertTrue(create_resp.json()['created'])
+
+        update_resp = client.put(
+            url,
+            {'frequency_kind': 'EVERY_N_DAYS', 'frequency_value': 3, 'reminder_hour': '10:30', 'active': True},
+            format='json',
+        )
+        self.assertEqual(update_resp.status_code, 200, update_resp.content)
+        self.assertFalse(update_resp.json()['created'])
+        self.assertEqual(update_resp.json()['schedule']['frequency_value'], 3)
+
+        # Other doctor cannot touch — should be 404 (own-resource secrecy).
+        other_client = self._jwt_client(self.other_doctor_user.username)
+        other_resp = other_client.put(
+            url,
+            {'frequency_kind': 'DAILY', 'frequency_value': 1, 'reminder_hour': '09:00', 'active': True},
+            format='json',
+        )
+        self.assertEqual(other_resp.status_code, 404)
+
     # P0 — Audio storage path normalization rejects traversal attempts.
     # `_audio_storage_path` default_storage.open()'a vermeden önce path'i
     # sterilize eder. Aşağıdaki vektörler ('', backslash, '..', double-slash,
