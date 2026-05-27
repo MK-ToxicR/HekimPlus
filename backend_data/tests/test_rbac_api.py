@@ -354,6 +354,58 @@ class RBACAPITests(TestCase):
         )
         self.assertEqual(other_resp.status_code, 404)
 
+    # P0 — login_view session-scoped brute-force lockout.
+    #
+    # Önceki sürüm: function-based login_view DRF throttle scope'unun dışında
+    # kalıyordu; sınırsız parola denemesi mümkündü. Şimdi LOGIN_MAX_FAILURES (5)
+    # başarısız denemeden sonra LOGIN_LOCKOUT_SECONDS (60) saniye boyunca aynı
+    # browser oturumu bloklanır. IP-bazlı koruma değil (cookie temizleme sıfırlar)
+    # ama jüri/temel brute-force vektörünü kapatır.
+    def test_login_lockout_after_max_failures(self):
+        client = Client()
+        wrong = {
+            'role': 'doctor',
+            'username': self.doctor_user.username,
+            'password': 'wrong-password',
+            'consent_ack': 'on',
+            'kvkk_ack': 'on',
+        }
+
+        # İlk LOGIN_MAX_FAILURES (5) yanlış denemeyi yap. Her biri 200 + error.
+        from clinicui.views import LOGIN_MAX_FAILURES, LOGIN_LOCKOUT_SECONDS
+        for i in range(LOGIN_MAX_FAILURES):
+            resp = client.post('/login/', wrong)
+            self.assertEqual(resp.status_code, 200, f"attempt {i+1} should re-render")
+
+        # Eşik aşıldı: doğru parola bile gelse kilit dolayı reddedilmeli.
+        correct = dict(wrong, password=self.password)
+        locked_resp = client.post('/login/', correct)
+        self.assertEqual(locked_resp.status_code, 200)
+        # Kilit mesajı kullanıcıya görünür ("çok fazla başarısız" + "saniye" her iki
+        # kilit dalında da geçer — locked-at-top ve threshold-hit dallarında).
+        body = locked_resp.content.decode('utf-8').lower()
+        self.assertIn('çok fazla başarısız', body)
+        self.assertIn('saniye', body)
+        # Session'da gerçekten lock var.
+        session = client.session
+        self.assertGreater(int(session.get('login_locked_until') or 0), 0,
+                           "login_locked_until must be set after max failures")
+
+        # Kilidi manuel temizle (gerçek hayatta 60s bekleme); başarılı login sayacı sıfırlamalı.
+        session['login_locked_until'] = 0
+        session.save()
+        success_resp = client.post('/login/', correct)
+        # 302 → phone-check'e yönlendirme (login başarılı).
+        self.assertEqual(success_resp.status_code, 302)
+        session = client.session
+        self.assertNotIn('login_failed_count', session,
+                         "failed counter should be cleared after successful login")
+        self.assertNotIn('login_locked_until', session,
+                         "lockout should be cleared after successful login")
+        # Sanity: sabitler beklenen değerler.
+        self.assertEqual(LOGIN_MAX_FAILURES, 5)
+        self.assertEqual(LOGIN_LOCKOUT_SECONDS, 60)
+
     # P0 — Kayıt akışı AUTH_PASSWORD_VALIDATORS'i zorlar.
     #
     # Önceki sürüm: AUTH_PASSWORD_VALIDATORS settings'te tanımlıydı ama
