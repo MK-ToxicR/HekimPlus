@@ -236,3 +236,73 @@ class RBACAPITests(TestCase):
         url = f'/api/backend/diary/{self.diary.id}/audio/'
         response = client.get(url)
         self.assertEqual(response.status_code, 404)
+
+    # P0 — Audio access FK-only (drop *_name fallbacks).
+    #
+    # Patient.full_name UNIQUE değil; yalnız (doctor, full_name) çifti unique.
+    # Önceki kod `diary.patient_name == session_name` fallback'iyle aynı isimli
+    # iki danışan arasında çapraz erişime izin veriyordu. Bu test o regresyonu
+    # kapatır: Doctor B'nin danışanı Doctor A'nın danışanı ile aynı tam adı
+    # taşısa bile, oturum/JWT kimliği FK üzerinden ayrıştırıldığı için audio
+    # erişimi reddedilir.
+    def test_session_audio_blocks_same_name_patient_across_doctors(self):
+        # other_patient (Doctor B'nin danışanı) full_name'ini self.patient ile aynı yap.
+        self.other_patient.full_name = self.patient.full_name
+        self.other_patient.save(update_fields=['full_name'])
+
+        url = f'/api/backend/diary/{self.diary.id}/audio/'
+
+        # other_patient legacy session: full_name eşleşir, FK eşleşmez → 404.
+        attacker_session = self._session_client(
+            role='patient',
+            username=self.other_patient.username,
+            full_name=self.other_patient.full_name,
+        )
+        self.assertEqual(attacker_session.get(url).status_code, 404)
+
+        # JWT yolu da aynı şekilde reddetmeli.
+        attacker_jwt = self._jwt_client(self.other_patient_user.username)
+        self.assertEqual(attacker_jwt.get(url).status_code, 404)
+
+        # Sanity: gerçek sahip hâlâ erişebiliyor.
+        owner_session = self._session_client(
+            role='patient',
+            username=self.patient.username,
+            full_name=self.patient.full_name,
+        )
+        self.assertEqual(owner_session.get(url).status_code, 200)
+
+    # P0 — Audio storage path normalization rejects traversal attempts.
+    # `_audio_storage_path` default_storage.open()'a vermeden önce path'i
+    # sterilize eder. Aşağıdaki vektörler ('', backslash, '..', double-slash,
+    # absolute, scheme'li URL) hepsi boş string ile reddedilmelidir.
+    def test_audio_storage_path_rejects_traversal_vectors(self):
+        from clinicui.views import _audio_storage_path
+
+        bad_inputs = [
+            '../../../etc/passwd',
+            '/etc/passwd',
+            'diary_audio/../../etc/passwd',
+            'diary_audio/..\\..\\etc\\passwd',
+            '\\..\\..\\etc\\passwd',
+            'http://evil.example/payload',
+            'https://evil.example/payload',
+            '',
+            '   ',
+            '/',
+            '//',
+        ]
+        for bad in bad_inputs:
+            with self.subTest(input=bad):
+                self.assertEqual(_audio_storage_path(bad), '', f"traversal not rejected: {bad!r}")
+
+        # Sanity — beklenen geçerli path normalize olur ve aynen döner.
+        self.assertEqual(
+            _audio_storage_path('diary_audio/patient_a/test.webm'),
+            'diary_audio/patient_a/test.webm',
+        )
+        # MEDIA_URL prefix'i stripped.
+        self.assertEqual(
+            _audio_storage_path('/media/diary_audio/patient_a/test.webm'),
+            'diary_audio/patient_a/test.webm',
+        )

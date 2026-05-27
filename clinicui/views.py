@@ -113,17 +113,64 @@ def _store_audio_upload(upload, *, patient_key: str, timestamp: int) -> str:
 
 
 def _audio_storage_path(audio_uri: str) -> str:
+    """audio_uri'yi default_storage'ın güvenli açabileceği relative bir path'e çevirir.
+
+    P0 sıkılaştırması: yalnızca '..' parçalarını taramak yetmiyordu. Windows
+    style backslash, multiple slashes, leading slash bypass'larına karşı:
+      1) Tüm separator'lar forward slash'a normalize edilir.
+      2) Hem leading / hem leading \\ lstrip edilir.
+      3) PurePosixPath ile parça parça kontrol edilir; herhangi bir parça
+         '..' veya boş ise reddedilir.
+      4) Path FileSystemStorage kullanılıyorsa (MEDIA_ROOT içinde resolve
+         edilen) son bir defense-in-depth kontrolü yapılır.
+    """
     raw = (audio_uri or '').strip()
+    if not raw:
+        return ''
     media_url = str(getattr(settings, 'MEDIA_URL', '/media/') or '/media/')
+    media_prefix_stripped = False
     if raw.startswith(media_url):
         raw = raw[len(media_url):]
-    if raw.startswith('/media/'):
+        media_prefix_stripped = True
+    elif raw.startswith('/media/'):
         raw = raw[len('/media/'):]
+        media_prefix_stripped = True
     if raw.startswith(('http://', 'https://')):
         return ''
-    path = raw.lstrip('/')
-    if '..' in Path(path).parts:
+
+    # Bilinen media prefix'i yokken leading / veya \ ile gelen input bozuk demektir
+    # (örn. '/etc/passwd'). Bunlar bilinçli attack vector'üdür — reddedilir.
+    if not media_prefix_stripped and (raw.startswith('/') or raw.startswith('\\')):
         return ''
+
+    # Path separator normalization — Windows backslash, multiple slashes.
+    normalized = raw.replace('\\', '/')
+    while '//' in normalized:
+        normalized = normalized.replace('//', '/')
+    path = normalized.lstrip('/')
+    if not path:
+        return ''
+
+    # Parça bazlı doğrulama: '..' ve boş parça (// kalıntısı) reddedilir.
+    from pathlib import PurePosixPath
+    parts = PurePosixPath(path).parts
+    if not parts:
+        return ''
+    for part in parts:
+        if part in ('..', '') or part.startswith('/'):
+            return ''
+
+    # Defense-in-depth: FileSystemStorage'te MEDIA_ROOT dışına resolve oluyor mu?
+    # S3/GCS gibi non-FS storage'ta MEDIA_ROOT anlamlı değil; bu kontrol atlanır.
+    media_root_raw = getattr(settings, 'MEDIA_ROOT', '')
+    if media_root_raw:
+        try:
+            media_root = Path(media_root_raw).resolve()
+            candidate = (media_root / path).resolve()
+            candidate.relative_to(media_root)
+        except (ValueError, OSError):
+            return ''
+
     return path
 
 
@@ -168,30 +215,38 @@ def _resolve_audio_caller(request: HttpRequest) -> Optional[Dict[str, str]]:
 def _can_access_diary_audio(caller: Optional[Dict[str, str]], diary: DiaryEntry) -> bool:
     """Çözülmüş çağıran kimliğiyle diary audio erişim kuralı.
 
+    P0 sıkılaştırması: erişim yalnızca FK üzerinden kanıtlanır. Adı (full_name)
+    ile eşleşen fallback'ler kaldırıldı çünkü `Patient.full_name` UNIQUE değil
+    (sadece `(doctor, full_name)` çifti); iki farklı doktorun aynı isimli
+    danışanları çapraz erişim sağlayabiliyordu. `patient_key` string fallback'i
+    de tekil kimlik garantisi vermediği için kaldırıldı.
+
     Kurallar:
       - admin: her şey.
-      - doctor: kendi danışanının diary'sine; username (canonical) öncelikli,
-        eski demo oturumları için doctor_name fallback'i korunur.
-      - patient: kendi diary'sine; username veya patient_name eşleşmesi.
+      - doctor: diary'nin hastası ŞU AN bu doktora bağlı olmalı. `diary.doctor`
+        kaydı oluşturulurkenki doktordur ve hasta yeniden atanırsa eskimiştir;
+        canonical kontrol `diary.patient.doctor.username` üzerinden.
+      - patient: diary'nin hastası caller olmalı (`diary.patient.username`).
     """
     if not caller:
         return False
     role = caller["role"]
     session_key = caller["username"]
-    session_name = caller["full_name"]
+    if not session_key:
+        return False
     if role == "admin":
         return True
     if role == "doctor":
-        return bool(
-            (session_key and diary.doctor_id and diary.doctor.username == session_key)
-            or (session_name and diary.doctor_name == session_name)
-        )
+        if not diary.patient_id:
+            return False
+        patient_doctor = getattr(diary.patient, 'doctor', None)
+        if not patient_doctor:
+            return False
+        return patient_doctor.username == session_key
     if role == "patient":
-        return bool(
-            (session_key and diary.patient_id and diary.patient.username == session_key)
-            or (session_key and diary.patient_key == session_key)
-            or (session_name and diary.patient_name == session_name)
-        )
+        if not diary.patient_id:
+            return False
+        return diary.patient.username == session_key
     return False
 
 
