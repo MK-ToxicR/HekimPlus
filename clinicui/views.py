@@ -1522,10 +1522,20 @@ def doctor_chat(request: HttpRequest) -> HttpResponse:
 
 
 @_require_role("doctor")
-@require_http_methods(["GET", "POST"])
+@require_http_methods(["POST"])
 def doctor_approve_patient(request: HttpRequest) -> HttpResponse:
-    """Approve a pending patient record in the runtime data store."""
-    u = (request.GET.get("u") or request.POST.get("u") or "").strip()
+    """Bekleyen danışan kaydını onaylar.
+
+    Yalnız POST + CSRF: Sürüm öncesinde view `GET` da kabul ediyordu, bu da
+    klinikte ciddi bir CSRF açığıydı — doktor saldırgan bir sayfayı ziyaret
+    ettiğinde `<img src="/doctor/approve/?u=eve">` ile sessizce onay üretiyordu.
+    POST-only + Django CsrfViewMiddleware kombinasyonu bu vektörü kapatır.
+
+    Frontend caller: şu an UI'da onay butonu yok; doktor /admin veya manuel
+    POST ile onay veriyor. UI butonu eklendiğinde forma `{% csrf_token %}` ve
+    `method="post"` koymak yeterli.
+    """
+    u = (request.POST.get("u") or "").strip()
     if not u:
         return redirect("/doctor/patients/")
     approve_patient_account(

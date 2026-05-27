@@ -354,6 +354,58 @@ class RBACAPITests(TestCase):
         )
         self.assertEqual(other_resp.status_code, 404)
 
+    # P0 — doctor_approve_patient artık yalnız POST kabul eder.
+    #
+    # Önceki sürüm GET kabul ediyordu, bu da klasik CSRF/clickjack vektörü:
+    # `<img src="/doctor/approve/?u=eve">` ile doktor bilgisi olmadan onay
+    # üretiliyordu. POST-only + CsrfViewMiddleware kombinasyonu vektörü kapatır.
+    # Bu test üç şeyi kanıtlar:
+    #   1) GET → 405 Method Not Allowed
+    #   2) POST + doctor session + CSRF → 302 redirect ve approved=True
+    #   3) Duplicate URL /doctor/approvals/approve/ kaldırıldı (404)
+    def test_doctor_approve_rejects_get_requires_post(self):
+        from backend_data.utils import stable_id as _sid
+        # Onaylanmamış bir patient yarat (varolanları setUp approved=True olarak kuruyor).
+        pending_user = User.objects.create_user(
+            username='patient_pending',
+            password=self.password,
+            role=User.ROLE_PATIENT,
+        )
+        pending_patient = Patient.objects.create(
+            id=_sid('patient', pending_user.username),
+            user=pending_user,
+            doctor=self.doctor,
+            username=pending_user.username,
+            full_name='Patient Pending',
+            approved=False,
+        )
+
+        doctor_client = self._session_client(
+            role='doctor',
+            username=self.doctor.username,
+            full_name=self.doctor.full_name,
+        )
+
+        # 1) GET reddedilir.
+        get_response = doctor_client.get(f'/doctor/approve/?u={pending_patient.username}')
+        self.assertEqual(get_response.status_code, 405)
+        pending_patient.refresh_from_db()
+        self.assertFalse(pending_patient.approved, "GET request should NOT approve")
+
+        # 2) POST onaylar (Django test Client CSRF enforcement default off; middleware'in
+        #    POST'larda token kontrolü ayrı bir CSRF testinde doğrulanır.)
+        post_response = doctor_client.post('/doctor/approve/', {'u': pending_patient.username})
+        self.assertEqual(post_response.status_code, 302)
+        pending_patient.refresh_from_db()
+        self.assertTrue(pending_patient.approved, "POST should approve the patient")
+
+        # 3) Duplicate path kaldırıldı.
+        legacy_response = doctor_client.post(
+            '/doctor/approvals/approve/',
+            {'u': pending_patient.username},
+        )
+        self.assertEqual(legacy_response.status_code, 404)
+
     # P0 — Audio storage path normalization rejects traversal attempts.
     # `_audio_storage_path` default_storage.open()'a vermeden önce path'i
     # sterilize eder. Aşağıdaki vektörler ('', backslash, '..', double-slash,

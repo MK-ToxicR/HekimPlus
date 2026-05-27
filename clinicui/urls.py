@@ -33,11 +33,12 @@ urlpatterns = [
     path("doctor/patients/", views.doctor_patients),
     path("doctor/chat/", views.doctor_chat),
     path("doctor/record/", views.doctor_record),
+    # P0: yalnız tek path. Eskiden duplicate `/doctor/approvals/approve/`
+    # vardı; URL yüzeyini daraltmak için kaldırıldı (aynı view'a iki yol =
+    # bir tanesini unutup csrf/method güçlendirmesini atlama riski).
     path("doctor/approve/", views.doctor_approve_patient),
     path("patient/chat/", views.patient_chat),
     path("patient/record/", views.patient_record),
-
-    path("doctor/approvals/approve/", views.doctor_approve_patient),
 
     path("admin/", admin.site.urls),
 ]
