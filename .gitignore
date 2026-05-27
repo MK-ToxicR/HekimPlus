@@ -27,6 +27,11 @@ Thumbs.db
 # Local config
 theme_prefs.json
 
+# Secrets / environment files (NEVER commit). .env.example is the tracked template.
+.env
+.env.*
+!.env.example
+
 # Large model artifacts (keep repo lightweight)
 artifacts/sentiment-finetuned-stage2/*.safetensors
 artifacts/sentiment-finetuned-stage2/pytorch_model.bin
