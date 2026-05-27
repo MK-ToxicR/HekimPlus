@@ -52,9 +52,10 @@
         listItems[i] = merged;
         const hist = await fetchBackendHistory(merged);
         if(hist && hist.length){
-          dailyHistories[merged.name] = {entries: hist.map(it => ({
-            date: it.created_at_iso || 'Kayıt',
-            voice: it.record_text || '',
+	          dailyHistories[merged.name] = {entries: hist.map(it => ({
+	            date: it.created_at_iso || 'Kayıt',
+	            audio_url: it.audio_url || it.audio_uri || '',
+	            voice: it.record_text || '',
             record_text: it.record_text || '',
             stress: Number.isFinite(Number(it.stress)) ? Number(it.stress) : 0,
             mood: it.mood || 'normal',

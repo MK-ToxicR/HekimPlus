@@ -23,6 +23,7 @@
         <div class="d-flex gap-2">
           <button class="btn btn-soft btn-sm" type="button" data-bs-toggle="modal" data-bs-target="#modalFilter">Filtre</button>
           <button class="btn btn-grad btn-sm" type="button" data-bs-toggle="modal" data-bs-target="#modalWeeklyReport">Haftalık Rapor</button>
+          <button class="btn btn-soft btn-sm" type="button" id="btnOpenSchedule" data-bs-toggle="modal" data-bs-target="#modalSchedule">Hatırlatma</button>
         </div>
       </div>
 
@@ -403,8 +404,192 @@
   </div>
 </div>
 
+<!-- FR-10 — Danışan kayıt sıklığı (PatientSchedule) ayarı modal'ı -->
+<div class="modal fade" id="modalSchedule" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content" style="border-radius:22px;">
+      <div class="modal-header">
+        <div>
+          <h5 class="modal-title" style="font-weight:900;">Hatırlatma Ayarı</h5>
+          <div class="muted" style="font-size:13px;" id="scheduleTargetPatient">Seçili danışan: —</div>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div id="scheduleAlert" style="display:none; padding:8px 12px; border-radius:12px; background: rgba(220,53,69,0.08); color:#dc3545; margin-bottom:12px; font-size:13px;"></div>
+        <div class="row g-2">
+          <div class="col-12 col-md-6">
+            <label class="muted" style="font-weight:900; font-size:12px;">Sıklık</label>
+            <select id="scheduleKind" class="form-select">
+              <option value="DAILY">Her gün</option>
+              <option value="EVERY_N_DAYS">N günde bir</option>
+            </select>
+          </div>
+          <div class="col-12 col-md-3" id="scheduleValueWrap" style="display:none;">
+            <label class="muted" style="font-weight:900; font-size:12px;">N (2–30)</label>
+            <input id="scheduleValue" type="number" min="2" max="30" step="1" class="form-control" value="3">
+          </div>
+          <div class="col-12 col-md-3">
+            <label class="muted" style="font-weight:900; font-size:12px;">Saat</label>
+            <input id="scheduleHour" type="time" class="form-control" value="20:00">
+          </div>
+          <div class="col-12">
+            <div class="form-check form-switch mt-2">
+              <input class="form-check-input" type="checkbox" role="switch" id="scheduleActive" checked>
+              <label class="form-check-label" for="scheduleActive">Aktif</label>
+            </div>
+          </div>
+        </div>
+        <div class="muted" style="font-size:12px; margin-top:8px;">
+          Hatırlatma <code>send_missed_record_reminders</code> beat task'ı her 15 dk'da bir taranır; saat geldiğinde günlük kayıt yoksa doktor bildirim akışına bir satır eklenir.
+        </div>
+      </div>
+      <div class="modal-footer d-flex justify-content-between">
+        <button class="btn btn-soft" type="button" id="btnDeleteSchedule">Hatırlatmayı Kapat</button>
+        <div class="d-flex gap-2">
+          <button class="btn btn-soft" type="button" data-bs-dismiss="modal">İptal</button>
+          <button class="btn btn-grad" type="button" id="btnSaveSchedule">Kaydet</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script src="{% static 'js/doctor_patients_core.js' %}"></script>
 <script src="{% static 'js/doctor_patients_render.js' %}"></script>
 <script src="{% static 'js/doctor_patients_modals.js' %}"></script>
 <script src="{% static 'js/doctor_patients_boot.js' %}"></script>
+
+<script>
+// FR-10 — PatientSchedule modal handler. SessionAuthentication + CSRF
+// (DRF default). Seçili danışan window.__CURRENT_PATIENT__ üzerinden okunur
+// (doctor_patients_render.js setter). Username PatientSchedule URL anahtarı.
+(function(){
+  const $alert = document.getElementById('scheduleAlert');
+  const $target = document.getElementById('scheduleTargetPatient');
+  const $kind = document.getElementById('scheduleKind');
+  const $value = document.getElementById('scheduleValue');
+  const $valueWrap = document.getElementById('scheduleValueWrap');
+  const $hour = document.getElementById('scheduleHour');
+  const $active = document.getElementById('scheduleActive');
+  const $btnOpen = document.getElementById('btnOpenSchedule');
+  const $btnSave = document.getElementById('btnSaveSchedule');
+  const $btnDelete = document.getElementById('btnDeleteSchedule');
+
+  function csrfToken(){
+    return (document.querySelector('[name=csrfmiddlewaretoken]')||{}).value || '';
+  }
+  function selectedPatient(){
+    return window.__CURRENT_PATIENT__ || null;
+  }
+  function flash(msg, kind){
+    $alert.textContent = msg || '';
+    $alert.style.background = (kind === 'ok') ? 'rgba(25,135,84,0.08)' : 'rgba(220,53,69,0.08)';
+    $alert.style.color = (kind === 'ok') ? '#198754' : '#dc3545';
+    $alert.style.display = msg ? '' : 'none';
+  }
+  function toggleValueWrap(){
+    $valueWrap.style.display = ($kind.value === 'EVERY_N_DAYS') ? '' : 'none';
+    if($kind.value === 'DAILY') $value.value = 1;
+    else if(parseInt($value.value||'0',10) < 2) $value.value = 3;
+  }
+  function fillForm(s){
+    if(!s){
+      $kind.value = 'DAILY';
+      $value.value = 1;
+      $hour.value = '20:00';
+      $active.checked = true;
+    } else {
+      $kind.value = s.frequency_kind || 'DAILY';
+      $value.value = s.frequency_value || 1;
+      // backend HH:MM:SS, input HH:MM
+      $hour.value = (s.reminder_hour || '20:00:00').slice(0,5);
+      $active.checked = !!s.active;
+    }
+    toggleValueWrap();
+  }
+
+  $kind.addEventListener('change', toggleValueWrap);
+
+  $btnOpen.addEventListener('click', async function(){
+    flash('');
+    const p = selectedPatient();
+    if(!p || !p.username){
+      $target.textContent = 'Seçili danışan: —';
+      flash('Önce listeden bir danışan seçin.', 'err');
+      fillForm(null);
+      return;
+    }
+    $target.textContent = 'Seçili danışan: ' + (p.name || p.username);
+    try {
+      const res = await fetch('/api/v1/doctor/patients/' + encodeURIComponent(p.username) + '/schedule/', {
+        method: 'GET', credentials: 'same-origin',
+      });
+      if(!res.ok){
+        flash('Mevcut hatırlatma okunamadı (HTTP ' + res.status + ').', 'err');
+        fillForm(null);
+        return;
+      }
+      const data = await res.json();
+      fillForm(data.schedule);
+    } catch(e){
+      flash('Sunucuya ulaşılamadı.', 'err');
+      fillForm(null);
+    }
+  });
+
+  $btnSave.addEventListener('click', async function(){
+    flash('');
+    const p = selectedPatient();
+    if(!p || !p.username){ flash('Önce listeden bir danışan seçin.', 'err'); return; }
+    const kind = $kind.value;
+    let value = parseInt($value.value||'1', 10);
+    if(kind === 'DAILY') value = 1;
+    if(kind === 'EVERY_N_DAYS' && (value < 2 || value > 30)){
+      flash('N değeri 2 ile 30 arasında olmalı.', 'err'); return;
+    }
+    const hour = ($hour.value||'').trim();
+    if(!/^\d{2}:\d{2}$/.test(hour)){ flash('Saat geçersiz.', 'err'); return; }
+    const body = {
+      frequency_kind: kind,
+      frequency_value: value,
+      reminder_hour: hour + ':00',
+      active: !!$active.checked,
+    };
+    try {
+      const res = await fetch('/api/v1/doctor/patients/' + encodeURIComponent(p.username) + '/schedule/', {
+        method: 'PUT', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrfToken()},
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(()=>({}));
+      if(!res.ok){
+        const detail = data.detail || JSON.stringify(data);
+        flash('Kaydedilemedi: ' + detail, 'err'); return;
+      }
+      flash('Hatırlatma kaydedildi.', 'ok');
+    } catch(e){
+      flash('Sunucuya ulaşılamadı.', 'err');
+    }
+  });
+
+  $btnDelete.addEventListener('click', async function(){
+    flash('');
+    const p = selectedPatient();
+    if(!p || !p.username){ flash('Önce listeden bir danışan seçin.', 'err'); return; }
+    try {
+      const res = await fetch('/api/v1/doctor/patients/' + encodeURIComponent(p.username) + '/schedule/', {
+        method: 'DELETE', credentials: 'same-origin',
+        headers: {'X-CSRFToken': csrfToken()},
+      });
+      if(res.status === 404){ flash('Bu danışan için hatırlatma yok.', 'err'); return; }
+      if(!res.ok){ flash('Silinemedi (HTTP ' + res.status + ').', 'err'); return; }
+      flash('Hatırlatma kapatıldı.', 'ok');
+      $active.checked = false;
+    } catch(e){
+      flash('Sunucuya ulaşılamadı.', 'err');
+    }
+  });
+})();
+</script>
 {% endblock %}

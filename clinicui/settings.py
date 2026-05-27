@@ -1,4 +1,5 @@
 import os
+from datetime import timedelta
 from pathlib import Path
 
 """
@@ -36,7 +37,11 @@ def _database_settings() -> dict:
     if engine == 'django.db.backends.sqlite3':
         return {
             'ENGINE': engine,
-            'NAME': os.environ.get('SQLITE_NAME', BASE_DIR / 'db.sqlite3'),
+            # `or` pattern: env'de değişken `SQLITE_NAME=` olarak boş tanımlanmışsa
+            # `get(key, default)` boş string döner ve default'a düşmez — bu da
+            # SQLite "NAME boş" hatasına yol açar. Boş string falsy olduğu için
+            # `or` zinciri burada default'a güvenli şekilde geçer.
+            'NAME': os.environ.get('SQLITE_NAME') or (BASE_DIR / 'db.sqlite3'),
         }
 
     return {
@@ -56,18 +61,26 @@ def _database_settings() -> dict:
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.environ.get(
-    'DJANGO_SECRET_KEY',
-    'django-insecure-a)fz%tu%&nut21qms-rl4k2z_tznvz+g*n4e6np%9z8pgj^8fx',
-)
+# Geliştirme modu env ile açılır: `DJANGO_DEBUG=True`. Default: production-safe (False).
+DEBUG = _env_bool('DJANGO_DEBUG', False)
 
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = _env_bool('DJANGO_DEBUG', True)
+# SECURITY WARNING: keep the secret key used in production secret!
+# Prod'da DJANGO_SECRET_KEY zorunlu; tanımsızsa uygulama başlamaz.
+_INSECURE_DEV_SECRET = 'django-insecure-a)fz%tu%&nut21qms-rl4k2z_tznvz+g*n4e6np%9z8pgj^8fx'
+SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY') or (_INSECURE_DEV_SECRET if DEBUG else '')
+if not SECRET_KEY:
+    raise RuntimeError(
+        'DJANGO_SECRET_KEY environment variable is required when DJANGO_DEBUG is not enabled. '
+        'See .env.example for the expected variables.'
+    )
 
 ALLOWED_HOSTS = [host.strip() for host in os.environ.get('DJANGO_ALLOWED_HOSTS', '').split(',') if host.strip()]
 if not ALLOWED_HOSTS:
-    ALLOWED_HOSTS = ['localhost', '127.0.0.1', 'testserver']
+    if DEBUG:
+        ALLOWED_HOSTS = ['localhost', '127.0.0.1', 'testserver']
+    else:
+        # Boş ALLOWED_HOSTS → Django tüm istekleri reddeder. Prod'da DJANGO_ALLOWED_HOSTS zorunlu.
+        ALLOWED_HOSTS = []
 
 
 # Application definition
@@ -79,6 +92,12 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'rest_framework',
+    'rest_framework_simplejwt',
+    # P1-5 — KVKK mutasyon trail. backend_data'dan ÖNCE değil, sonra konur:
+    # backend_data.apps.BackendDataConfig.ready() içinde auditlog.register()
+    # çağrılıyor, app order'ı önemli değil.
+    'auditlog',
     'backend_data',
 ]
 
@@ -90,6 +109,9 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    # P1-5 — log satırlarına `actor` (request.user) iliştirir. Authentication-
+    # Middleware'den SONRA olmalı; aksi halde actor None kalır.
+    'auditlog.middleware.AuditlogMiddleware',
 ]
 
 ROOT_URLCONF = 'clinicui.urls'
@@ -162,10 +184,63 @@ STATICFILES_DIRS = [
     BASE_DIR / "static",
 ]
 
+# `or` pattern: SQLITE_NAME ile aynı sebep — .env'de boş satır olarak gelse
+# bile uygulama default'a güvenli şekilde düşsün. Aksi halde MEDIA_ROOT=Path('')
+# olur (== "current dir") ve audio dosyaları yanlış yere yazılır.
+MEDIA_URL = os.environ.get('DJANGO_MEDIA_URL') or '/media/'
+MEDIA_ROOT = Path(os.environ.get('DJANGO_MEDIA_ROOT') or (BASE_DIR / 'media'))
+
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+
+# --- Authentication (NFR-1, P0.1) ------------------------------------------
+# Custom User modeli: Doctor/Patient artık User'a OneToOne profile.
+AUTH_USER_MODEL = 'backend_data.User'
+
+# Argon2 ilk sırada; Django mevcut hash'leri (PBKDF2 vb.) okumaya devam eder ve
+# `check_password` çağrısında otomatik olarak yeniden hashler.
+PASSWORD_HASHERS = [
+    'django.contrib.auth.hashers.Argon2PasswordHasher',
+    'django.contrib.auth.hashers.PBKDF2PasswordHasher',
+    'django.contrib.auth.hashers.PBKDF2SHA1PasswordHasher',
+    'django.contrib.auth.hashers.BCryptSHA256PasswordHasher',
+    'django.contrib.auth.hashers.ScryptPasswordHasher',
+]
+
+
+# --- Güvenlik (NFR-1, KVKK) -------------------------------------------------
+# Cookie güvenliği DEBUG=False iken (yani HTTPS üretim) sıkılaştırılır.
+# Dev (HTTP runserver) ile çalışırken Secure flag set edilemez; aksi halde
+# tarayıcı CSRF/session cookie'sini geri göndermez ve login akışı kırılır.
+SESSION_COOKIE_SECURE = not DEBUG
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = 'Lax'
+
+CSRF_COOKIE_SECURE = not DEBUG
+# CSRF_COOKIE_HTTPONLY=False bilinçli: frontend fetch'leri X-CSRFToken header'ını
+# document.cookie'den okumak için JS erişimi olmasını gerektirir.
+CSRF_COOKIE_HTTPONLY = False
+CSRF_COOKIE_SAMESITE = 'Lax'
+
+# Trusted origins env'den; Django 4+ CSRF için zorunlu hale getirildi.
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip()
+    for origin in os.environ.get('DJANGO_CSRF_TRUSTED_ORIGINS', '').split(',')
+    if origin.strip()
+]
+
+if not DEBUG:
+    # Nginx/ALB ardında HTTPS sonlanıyorsa proxy header'ı doğru semt'e çekilir.
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SECURE_SSL_REDIRECT = _env_bool('DJANGO_SECURE_SSL_REDIRECT', True)
+    SECURE_HSTS_SECONDS = int(os.environ.get('DJANGO_HSTS_SECONDS', '0'))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = _env_bool('DJANGO_HSTS_INCLUDE_SUBDOMAINS', False)
+    SECURE_HSTS_PRELOAD = _env_bool('DJANGO_HSTS_PRELOAD', False)
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
 
 
 # Mental health / duygu analizi: mock | bounti | savasy (transformers gerekir)
@@ -174,6 +249,150 @@ MENTAL_HEALTH_SENTIMENT_BACKEND = os.environ.get("MENTAL_HEALTH_SENTIMENT_BACKEN
 BOUNTI_MODEL_ID = os.environ.get("BOUNTI_MODEL_ID", "akoksal/bounti")
 SAVASY_MODEL_ID = os.environ.get("SAVASY_MODEL_ID", "artifacts/sentiment-finetuned-stage2")
 SAVASY_NEUTRAL_THRESHOLD = float(os.environ.get("SAVASY_NEUTRAL_THRESHOLD", "0.55"))
+
+
+# Diary audio upload contract (FR-3). Production storage can later be swapped to
+# S3 via DEFAULT_FILE_STORAGE without changing the upload endpoint contract.
+DAILY_AUDIO_MAX_BYTES = int(os.environ.get('DAILY_AUDIO_MAX_BYTES', str(20 * 1024 * 1024)))
+DAILY_AUDIO_ALLOWED_EXTENSIONS = {
+    item.strip().lower()
+    for item in os.environ.get('DAILY_AUDIO_ALLOWED_EXTENSIONS', '.webm,.ogg,.wav,.mp3,.m4a').split(',')
+    if item.strip()
+}
+DAILY_AUDIO_ALLOWED_CONTENT_TYPES = {
+    item.strip().lower()
+    for item in os.environ.get(
+        'DAILY_AUDIO_ALLOWED_CONTENT_TYPES',
+        'audio/webm,audio/ogg,audio/wav,audio/mpeg,audio/mp4,audio/x-m4a',
+    ).split(',')
+    if item.strip()
+}
+
+
+# Async analysis pipeline. `sync` keeps local/demo setup dependency-light;
+# `celery` queues clinicui.tasks.run_analysis_pipeline through Redis.
+ANALYSIS_PIPELINE_MODE = os.environ.get('ANALYSIS_PIPELINE_MODE', 'sync')
+CELERY_BROKER_URL = os.environ.get('CELERY_BROKER_URL', 'redis://127.0.0.1:6379/0')
+CELERY_RESULT_BACKEND = os.environ.get('CELERY_RESULT_BACKEND', CELERY_BROKER_URL)
+CELERY_TASK_TRACK_STARTED = True
+CELERY_TASK_TIME_LIMIT = int(os.environ.get('CELERY_TASK_TIME_LIMIT', '120'))
+CELERY_TASK_SOFT_TIME_LIMIT = int(os.environ.get('CELERY_TASK_SOFT_TIME_LIMIT', '110'))
+
+# Celery beat — periyodik task'lar. FR-10 kayıt sıklığı hatırlatması ve
+# P1-6 audio retention burada kayıtlı; ilki interval, ikincisi günlük cron.
+# Beat process ayrı (Dockerfile/compose'da `celery -A clinicui beat -l info`).
+try:
+    from celery.schedules import crontab
+    _AUDIO_PURGE_SCHEDULE: object = crontab(hour=3, minute=0)
+except Exception:
+    # celery yüklü değilse (CI birim test) — daily-interval fallback.
+    _AUDIO_PURGE_SCHEDULE = 86400
+
+CELERY_BEAT_SCHEDULE = {
+    'send-missed-record-reminders': {
+        'task': 'clinicui.tasks.send_missed_record_reminders',
+        'schedule': int(os.environ.get('REMINDER_BEAT_INTERVAL_SECONDS', '900')),
+    },
+    # P1-6 — KVKK retention beat task. Worker boot'unda hiçbir model load
+    # etmez; sadece DB query + default_storage.delete().
+    'purge-old-audio': {
+        'task': 'clinicui.tasks.purge_old_audio_task',
+        'schedule': _AUDIO_PURGE_SCHEDULE,
+    },
+}
+
+
+# --- STT (FR-4) ------------------------------------------------------------
+# Backend sahipliği: Mehmet Onur (backend). Tercih edilen kütüphane:
+# faster-whisper (CTranslate2 reimplementation). `mock` paketi yüklü değilken
+# pipeline'ın akışını kesmemek için graceful fallback olarak kalır.
+#
+#   STT_BACKEND=mock | whisper | faster-whisper
+#   WHISPER_MODEL_ID — HF Hub adı veya yerel klasör. Klinik bağlam için
+#       minimum `medium` (~%13 WER Türkçe Common Voice); doğruluk
+#       önceliğinde `large-v3` (~%9 WER).
+#   WHISPER_DEVICE — cpu | cuda | auto. Apple Silicon prod hedefi değil,
+#       CPU varsayılan; sunucuya GPU eklenirse cuda yapılır.
+#   WHISPER_COMPUTE_TYPE — int8 (en az bellek) | float16 (GPU) | float32.
+#   WHISPER_LANGUAGE — ISO kodu; "tr" Türkçe için optimize.
+#   WHISPER_BEAM_SIZE — beam search genişliği; büyük = daha iyi ama yavaş.
+STT_BACKEND = os.environ.get('STT_BACKEND', 'mock')
+WHISPER_MODEL_ID = os.environ.get('WHISPER_MODEL_ID', 'medium')
+WHISPER_DEVICE = os.environ.get('WHISPER_DEVICE', 'cpu')
+WHISPER_COMPUTE_TYPE = os.environ.get('WHISPER_COMPUTE_TYPE', 'int8')
+WHISPER_LANGUAGE = os.environ.get('WHISPER_LANGUAGE', 'tr')
+WHISPER_BEAM_SIZE = int(os.environ.get('WHISPER_BEAM_SIZE', '5'))
+
+
+# --- Risk alert eşikleri (FR-8, M-6) ---------------------------------------
+# Pipeline burada RISK_ALERT bildirimini tetikler. AI ekibi risk_score'u 0–1
+# aralığında üretiyor; eşikler aynı uzayda. Hem sayısal eşik hem sembolik
+# (HIGH/MEDIUM) etiket — birinin tetiklemesi yeter.
+RISK_ALERT_THRESHOLDS = {
+    'HIGH': float(os.environ.get('RISK_ALERT_HIGH_THRESHOLD', '0.8')),
+    'MEDIUM': float(os.environ.get('RISK_ALERT_MEDIUM_THRESHOLD', '0.55')),
+}
+
+
+# --- Risk analiz backend'i (FR-5, M-8) -------------------------------------
+# `keyword` (default): kural tabanlı baseline, AI yokken pipeline'ı düşürmez.
+# `ai`: AI ekibi (Ali Anıl) adapter'ı; `clinicui.services.risk.ai_impl` modülü
+# teslim edilmemişse runtime'da RuntimeError → DiaryEntry ERROR, Celery retry
+# devrede. Hybrid mod tanımsız (fail-fast — bilinçli karar).
+# Sözleşme: `docs/risk_analyzer_contract.md`.
+RISK_BACKEND = os.environ.get('RISK_BACKEND', 'keyword')
+
+
+# --- Bildirim kanalları (FR-8) ---------------------------------------------
+# IN_APP varsayılan; EMAIL ve WEB_PUSH dispatcher'ları şu an noop iskelet —
+# gerçek SMTP/PyWebPush gönderimi P1-3'te eklenecek. Etkin kanal listesi
+# virgülle ayrılır: "IN_APP,EMAIL,WEB_PUSH".
+NOTIFICATION_CHANNELS = [
+    item.strip().upper()
+    for item in os.environ.get('NOTIFICATION_CHANNELS', 'IN_APP').split(',')
+    if item.strip()
+] or ['IN_APP']
+
+
+# DRF API surface. JWT öncelikli (mobile/native istemciler için Bearer);
+# SessionAuthentication doktor dashboard JS'inin /api/v1'i çağırabilmesi için
+# ikinci sırada. RBAC izolasyonu permission class'larında (`IsDoctorUser`)
+# zaten katmanlı — auth sınıfı sadece kim'i çözer, ne yapabileceği değişmez.
+# CSRF token POST/PUT/DELETE'lerde zorunlu olur (SessionAuthentication davranışı).
+REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': (
+        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'rest_framework.authentication.SessionAuthentication',
+    ),
+    'DEFAULT_PERMISSION_CLASSES': (
+        'rest_framework.permissions.IsAuthenticated',
+    ),
+    # P1-4 rate-limit. Anon ve user için global tavan; hassas endpoint'lere
+    # `throttle_scope` ile ayrı kova: jwt_token (login brute-force koruma)
+    # ve schedule_write (FR-10 doktor mutasyon spam'i). Django function-based
+    # view'lar (login_view, save_daily_record, audio) bu mekanizmanın dışında —
+    # onlar için django-ratelimit follow-up todo.
+    'DEFAULT_THROTTLE_CLASSES': (
+        'rest_framework.throttling.AnonRateThrottle',
+        'rest_framework.throttling.UserRateThrottle',
+        'rest_framework.throttling.ScopedRateThrottle',
+    ),
+    'DEFAULT_THROTTLE_RATES': {
+        'anon': os.environ.get('DRF_THROTTLE_ANON', '20/min'),
+        'user': os.environ.get('DRF_THROTTLE_USER', '200/min'),
+        'jwt_token': os.environ.get('DRF_THROTTLE_JWT_TOKEN', '10/min'),
+        'schedule_write': os.environ.get('DRF_THROTTLE_SCHEDULE_WRITE', '30/min'),
+    },
+}
+
+SIMPLE_JWT = {
+    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=int(os.environ.get('JWT_ACCESS_MINUTES', '30'))),
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=int(os.environ.get('JWT_REFRESH_DAYS', '7'))),
+    'AUTH_HEADER_TYPES': ('Bearer',),
+    # SECRET_KEY rotasyonu JWT'leri öldürmesin diye imza anahtarını ayır.
+    # Boşsa SECRET_KEY'e düşer (mevcut davranış); set edilirse rotasyon esnek.
+    'SIGNING_KEY': os.environ.get('JWT_SIGNING_KEY') or SECRET_KEY,
+}
 
 
 LOGGING = {
@@ -207,3 +426,71 @@ LOGGING = {
         },
     },
 }
+
+
+# --- E-posta gönderimi (FR-8) ---------------------------------------------
+# DEBUG'da default console backend (mailler stdout'a düşer, SMTP gerekmez).
+# Prod'da EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend ile SMTP
+# kullanılır; EMAIL_HOST/PORT/USER/PASSWORD env'le doldurulur.
+EMAIL_BACKEND = os.environ.get(
+    'EMAIL_BACKEND',
+    'django.core.mail.backends.console.EmailBackend' if DEBUG
+    else 'django.core.mail.backends.smtp.EmailBackend',
+)
+EMAIL_HOST = os.environ.get('EMAIL_HOST', '')
+EMAIL_PORT = int(os.environ.get('EMAIL_PORT', '587'))
+EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', '')
+EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', '')
+EMAIL_USE_TLS = _env_bool('EMAIL_USE_TLS', True)
+DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'Hekim+ <no-reply@hekimplus.local>')
+
+
+# --- Audit log retention (P1-6) -------------------------------------------
+AUDIO_RETENTION_DAYS = int(os.environ.get('AUDIO_RETENTION_DAYS', '180'))
+
+
+# --- Sentry hata izleme (P1-7) --------------------------------------------
+# DSN boşken sentry_sdk.init no-op (lokal dev sessiz). PII guard `before_send`
+# içinde request body/transcript/full_name scrub eder. send_default_pii=False
+# çünkü mental health verisi taşıyoruz; kullanıcı kimliği bile event'lere
+# eklenmesin.
+_SENTRY_DSN = os.environ.get('SENTRY_DSN', '').strip()
+if _SENTRY_DSN:
+    try:
+        import sentry_sdk
+        from sentry_sdk.integrations.django import DjangoIntegration
+        from sentry_sdk.integrations.celery import CeleryIntegration
+
+        # PII scrub: transcript/full_name gibi alanları event'ten çıkar.
+        _PII_KEY_HINTS = ('transcript', 'full_name', 'audio', 'text', 'message')
+
+        def _sentry_before_send(event, hint):
+            try:
+                request = event.get('request') or {}
+                # Body / form / query — hepsini scrub'la
+                for key in ('data', 'query_string', 'cookies', 'env'):
+                    if key in request:
+                        request[key] = '[redacted]'
+                # extra/contexts içindeki ipucu anahtarları
+                for top in ('extra', 'contexts'):
+                    payload = event.get(top)
+                    if isinstance(payload, dict):
+                        for k in list(payload.keys()):
+                            if any(hint in k.lower() for hint in _PII_KEY_HINTS):
+                                payload[k] = '[redacted]'
+            except Exception:
+                # PII scrub asla event'i drop etmesin.
+                pass
+            return event
+
+        sentry_sdk.init(
+            dsn=_SENTRY_DSN,
+            integrations=[DjangoIntegration(), CeleryIntegration()],
+            traces_sample_rate=float(os.environ.get('SENTRY_TRACES_SAMPLE_RATE', '0.1')),
+            send_default_pii=False,
+            environment=os.environ.get('SENTRY_ENVIRONMENT', 'development'),
+            before_send=_sentry_before_send,
+        )
+    except ImportError:
+        # sentry-sdk requirements.txt'te ama yüklü değilse sessiz geç.
+        pass

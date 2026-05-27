@@ -1,0 +1,238 @@
+from __future__ import annotations
+
+import shutil
+import tempfile
+import time
+
+from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
+from django.test import Client, TestCase, override_settings
+from rest_framework.test import APIClient
+
+from backend_data.models import AnalysisResult, DiaryEntry, Doctor, Patient, User
+from backend_data.utils import stable_id
+
+
+TEST_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']
+
+
+@override_settings(PASSWORD_HASHERS=TEST_HASHERS)
+class RBACAPITests(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._media_dir = tempfile.mkdtemp(prefix='hekimplus-test-media-')
+        cls._media_override = override_settings(MEDIA_ROOT=cls._media_dir)
+        cls._media_override.enable()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._media_override.disable()
+        shutil.rmtree(cls._media_dir, ignore_errors=True)
+        super().tearDownClass()
+
+    def setUp(self):
+        self.password = 'Pass12345!'
+        self.doctor_user = User.objects.create_user(
+            username='doctor_a',
+            password=self.password,
+            role=User.ROLE_DOCTOR,
+        )
+        self.other_doctor_user = User.objects.create_user(
+            username='doctor_b',
+            password=self.password,
+            role=User.ROLE_DOCTOR,
+        )
+        self.patient_user = User.objects.create_user(
+            username='patient_a',
+            password=self.password,
+            role=User.ROLE_PATIENT,
+        )
+        self.other_patient_user = User.objects.create_user(
+            username='patient_b',
+            password=self.password,
+            role=User.ROLE_PATIENT,
+        )
+
+        self.doctor = Doctor.objects.create(
+            id=stable_id('doctor', self.doctor_user.username),
+            user=self.doctor_user,
+            username=self.doctor_user.username,
+            full_name='Doctor A',
+        )
+        self.other_doctor = Doctor.objects.create(
+            id=stable_id('doctor', self.other_doctor_user.username),
+            user=self.other_doctor_user,
+            username=self.other_doctor_user.username,
+            full_name='Doctor B',
+        )
+        self.patient = Patient.objects.create(
+            id=stable_id('patient', self.patient_user.username),
+            user=self.patient_user,
+            doctor=self.doctor,
+            username=self.patient_user.username,
+            full_name='Patient A',
+            approved=True,
+        )
+        self.other_patient = Patient.objects.create(
+            id=stable_id('patient', self.other_patient_user.username),
+            user=self.other_patient_user,
+            doctor=self.other_doctor,
+            username=self.other_patient_user.username,
+            full_name='Patient B',
+            approved=True,
+        )
+
+        audio_path = default_storage.save(
+            'diary_audio/patient_a/test.webm',
+            ContentFile(b'fake-audio-bytes'),
+        )
+        self.diary = DiaryEntry.objects.create(
+            id=stable_id('diary', 'patient-a-entry'),
+            patient=self.patient,
+            doctor=self.doctor,
+            patient_key=self.patient.username,
+            patient_name=self.patient.full_name,
+            doctor_name=self.doctor.full_name,
+            transcript_text='Bugün kaygılıydım ama güvendeyim.',
+            audio_uri=audio_path,
+            status=DiaryEntry.STATUS_COMPLETED,
+            event_timestamp=int(time.time()),
+            stress=5,
+            mood='gergin',
+            sleep='Orta',
+        )
+        AnalysisResult.objects.create(
+            id=stable_id('analysis', self.diary.id),
+            diary_entry=self.diary,
+            analysis_kind='risk_v1',
+            emotion_label='neutral',
+            intensity=AnalysisResult.INTENSITY_MEDIUM,
+            risk_level=AnalysisResult.RISK_MEDIUM,
+            risk_score=45,
+            key_phrases_payload={'matched_medium_keywords': ['kaygı']},
+        )
+
+    def _jwt_client(self, username: str) -> APIClient:
+        client = APIClient()
+        response = client.post(
+            '/api/v1/auth/token/',
+            {'username': username, 'password': self.password},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {response.json()['access']}")
+        return client
+
+    def _session_client(self, *, role: str, username: str, full_name: str) -> Client:
+        client = Client()
+        session = client.session
+        session['auth_ok'] = True
+        session['role'] = role
+        session['user_key'] = username
+        session['user_name'] = full_name
+        session.save()
+        return client
+
+    def test_patient_jwt_history_hides_analysis(self):
+        client = self._jwt_client(self.patient_user.username)
+        response = client.get('/api/v1/patient/history/')
+
+        self.assertEqual(response.status_code, 200, response.content)
+        item = response.json()['items'][0]
+        self.assertNotIn('analysis', item)
+        self.assertNotIn('risk_score', item)
+        self.assertEqual(item['audio_url'], f'/api/backend/diary/{self.diary.id}/audio/')
+
+    def test_doctor_jwt_sees_only_own_patient_and_analysis(self):
+        client = self._jwt_client(self.doctor_user.username)
+
+        patients_response = client.get('/api/v1/doctor/patients/')
+        self.assertEqual(patients_response.status_code, 200, patients_response.content)
+        usernames = {row['username'] for row in patients_response.json()['items']}
+        self.assertEqual(usernames, {self.patient.username})
+
+        history_response = client.get(f'/api/v1/patient/history/?patient_key={self.patient.username}')
+        self.assertEqual(history_response.status_code, 200, history_response.content)
+        self.assertEqual(history_response.json()['items'][0]['analysis']['risk_level'], AnalysisResult.RISK_MEDIUM)
+
+        other_response = client.get(f'/api/v1/patient/history/?patient_key={self.other_patient.username}')
+        self.assertEqual(other_response.status_code, 404)
+
+    def test_patient_token_cannot_use_doctor_patient_list(self):
+        client = self._jwt_client(self.patient_user.username)
+        response = client.get('/api/v1/doctor/patients/')
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_legacy_patient_history_hides_analysis(self):
+        client = self._session_client(
+            role='patient',
+            username=self.patient.username,
+            full_name=self.patient.full_name,
+        )
+        response = client.get('/api/backend/patient/history/')
+
+        self.assertEqual(response.status_code, 200, response.content)
+        item = response.json()['items'][0]
+        self.assertNotIn('risk_level', item)
+        self.assertNotIn('risk_score', item)
+        self.assertNotIn('emotion_label', item)
+        self.assertNotIn('ai_sentiment_label', item)
+
+    def test_session_audio_access_is_scoped_to_owner_or_doctor(self):
+        url = f'/api/backend/diary/{self.diary.id}/audio/'
+
+        self.assertEqual(Client().get(url).status_code, 404)
+
+        doctor_client = self._session_client(
+            role='doctor',
+            username=self.doctor.username,
+            full_name=self.doctor.full_name,
+        )
+        doctor_response = doctor_client.get(url)
+        self.assertEqual(doctor_response.status_code, 200)
+        self.assertEqual(b''.join(doctor_response.streaming_content), b'fake-audio-bytes')
+
+        other_doctor_client = self._session_client(
+            role='doctor',
+            username=self.other_doctor.username,
+            full_name=self.other_doctor.full_name,
+        )
+        self.assertEqual(other_doctor_client.get(url).status_code, 404)
+
+        patient_client = self._session_client(
+            role='patient',
+            username=self.patient.username,
+            full_name=self.patient.full_name,
+        )
+        patient_response = patient_client.get(url)
+        self.assertEqual(patient_response.status_code, 200)
+
+    # P0-3: audio endpoint artık JWT istemcileri için de yetki kontrolü yapar.
+    # Bir doktor kendi danışanının audio'sunu Bearer token ile çekebilir;
+    # farklı doktora ait audio için 404 döner (kaynak varlığı sızdırılmaz).
+    def test_doctor_jwt_can_access_own_patient_audio(self):
+        client = self._jwt_client(self.doctor_user.username)
+        url = f'/api/backend/diary/{self.diary.id}/audio/'
+        response = client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(b''.join(response.streaming_content), b'fake-audio-bytes')
+
+    def test_other_doctor_jwt_cannot_access_audio(self):
+        client = self._jwt_client(self.other_doctor_user.username)
+        url = f'/api/backend/diary/{self.diary.id}/audio/'
+        response = client.get(url)
+        self.assertEqual(response.status_code, 404)
+
+    def test_patient_jwt_can_access_own_audio(self):
+        client = self._jwt_client(self.patient_user.username)
+        url = f'/api/backend/diary/{self.diary.id}/audio/'
+        response = client.get(url)
+        self.assertEqual(response.status_code, 200)
+
+    def test_other_patient_jwt_cannot_access_audio(self):
+        client = self._jwt_client(self.other_patient_user.username)
+        url = f'/api/backend/diary/{self.diary.id}/audio/'
+        response = client.get(url)
+        self.assertEqual(response.status_code, 404)

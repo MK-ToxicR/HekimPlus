@@ -465,6 +465,7 @@ function renderEmptyDetail(message){
     const entries = Array.isArray(h.entries) ? h.entries : [h];
     return entries.map(entry=>{
       const qaHtml = (entry.qa||[]).map(([k,v])=>`<div class="d-flex justify-content-between" style="border:1px solid var(--line); border-radius:14px; padding:8px 10px;"><div style="font-weight:900;">${k}</div><div class="muted" style="font-weight:900;">${v}</div></div>`).join('');
+      const audioHtml = entry.audio_url ? `<a class="btn btn-soft btn-sm mt-2" href="${escapeHtml(entry.audio_url)}" target="_blank" rel="noopener">Ses kaydını aç</a>` : '';
       return `
         <div style="border:1px solid var(--line); border-radius:18px; padding:14px; margin-bottom:12px; background: rgba(14,90,167,0.03);">
           <div class="chat-date" style="margin-top:0;">${entry.date || entry.created_at_iso || 'Kayıt'}</div>
@@ -477,6 +478,7 @@ function renderEmptyDetail(message){
             <div class="msg-row left"><div class="bubble incoming">Anladım. Uykun nasıldı? (iyi / orta / kötü)</div></div>
             <div class="msg-row right"><div class="bubble outgoing">Uyku: ${entry.sleep}</div></div>
           </div>
+          ${audioHtml}
           <div class="mt-3" style="display:grid; gap:8px;">${qaHtml}</div>
         </div>
       `;
@@ -492,6 +494,7 @@ function renderEmptyDetail(message){
     if(backendItems && backendItems.length){
       dailyHistories[name] = {entries: backendItems.map(it => ({
         date: it.created_at_iso || 'Kayıt',
+        audio_url: it.audio_url || it.audio_uri || '',
         voice: it.record_text || '',
         record_text: it.record_text || '',
         stress: it.stress || 0,

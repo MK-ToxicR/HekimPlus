@@ -31,3 +31,10 @@ theme_prefs.json
 artifacts/sentiment-finetuned-stage2/*.safetensors
 artifacts/sentiment-finetuned-stage2/pytorch_model.bin
 artifacts/sentiment-finetuned-stage2/checkpoint-*/
+# AI workflow ve ekip ici belgeler
+ekip-materyalleri/
+CLAUDE.md
+
+# SLA bench (P1-9) — Common Voice TR'den indirilen örnekler ve bench çıktıları
+data/bench_audio/
+docs/sla_results.json

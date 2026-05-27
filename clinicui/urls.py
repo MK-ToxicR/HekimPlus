@@ -1,9 +1,14 @@
 
 from django.contrib import admin
-from django.urls import path
+from django.urls import include, path
 from . import views
 
 urlpatterns = [
+    # Healthcheck endpoint'leri — auth'suz, K8s/Docker probe için.
+    # /healthz: process alive; /readyz: DB + (celery modunda) Redis broker.
+    path("healthz", views.healthz_view, name="healthz"),
+    path("readyz", views.readyz_view, name="readyz"),
+
     path("", views.login_view),
     path("login/", views.login_view),
     path("register/", views.register_view),
@@ -17,9 +22,11 @@ urlpatterns = [
     path("api/daily-record/", views.save_daily_record),
     path("api/backend/doctor/patients/", views.api_backend_doctor_patients),
     path("api/backend/patient/history/", views.api_backend_patient_history),
+    path("api/backend/diary/<str:diary_id>/audio/", views.api_backend_diary_audio),
     path("api/backend/ai-chat/log/", views.api_backend_log_ai_chat),
     path("api/notifications/", views.api_notifications),
     path("api/notifications/mark-read/", views.api_notifications_mark_read),
+    path("api/v1/", include("backend_data.api_urls")),
 
     path("profile/", views.profile_view),
 
