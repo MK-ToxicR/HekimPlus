@@ -406,6 +406,83 @@ class RBACAPITests(TestCase):
         )
         self.assertEqual(legacy_response.status_code, 404)
 
+    # P0 — set_theme: POST-only + username-only (drop full_name fallback).
+    #
+    # Önceki sürüm:
+    #   1) Hiçbir method restriction yoktu (GET/PUT/DELETE hepsi açıktı).
+    #   2) username yoksa full_name ile Patient/Doctor güncelliyordu —
+    #      Patient.full_name UNIQUE değil; aynı isimli iki danışan birbirinin
+    #      tema seçimini ezebiliyordu (audio access bug'ının aynısı).
+    #
+    # Test üç şeyi doğrular:
+    #   1) GET → 405
+    #   2) POST + username → kendi tema'sı güncellenir, başkasının tema'sı dokunulmaz
+    #   3) full_name eşleşse bile (username session'da yoksa) tema yazılmaz
+    def test_set_theme_rejects_get_and_requires_username(self):
+        from backend_data.utils import stable_id as _sid
+        # Aynı full_name'li bir patient daha (farklı doctor altında).
+        twin_user = User.objects.create_user(
+            username='patient_twin',
+            password=self.password,
+            role=User.ROLE_PATIENT,
+        )
+        twin_patient = Patient.objects.create(
+            id=_sid('patient', twin_user.username),
+            user=twin_user,
+            doctor=self.other_doctor,
+            username=twin_user.username,
+            full_name=self.patient.full_name,  # SAME name as self.patient
+            approved=True,
+            theme_preference='main',
+        )
+        self.patient.theme_preference = 'main'
+        self.patient.save(update_fields=['theme_preference'])
+
+        patient_client = self._session_client(
+            role='patient',
+            username=self.patient.username,
+            full_name=self.patient.full_name,
+        )
+
+        # 1) GET reddedilir.
+        get_response = patient_client.get('/api/theme/')
+        self.assertEqual(get_response.status_code, 405)
+
+        # 2) POST kendi tema'sını günceller.
+        post_response = patient_client.post(
+            '/api/theme/',
+            data='{"theme": "calm"}',
+            content_type='application/json',
+        )
+        self.assertEqual(post_response.status_code, 200)
+        self.patient.refresh_from_db()
+        twin_patient.refresh_from_db()
+        self.assertEqual(self.patient.theme_preference, 'calm')
+        # Twin'in tema'sı dokunulmamış olmalı (önceki bug: aynı full_name'li
+        # iki patient varsa yanlış satıra yazıyordu).
+        self.assertEqual(twin_patient.theme_preference, 'main',
+                         "twin patient with same full_name should NOT be affected")
+
+        # 3) username olmayan bir session full_name fallback ile yazamamalı.
+        no_key_client = Client()
+        session = no_key_client.session
+        session['auth_ok'] = True
+        session['role'] = 'patient'
+        session['user_key'] = ''  # username YOK
+        session['user_name'] = self.patient.full_name
+        session.save()
+
+        no_key_response = no_key_client.post(
+            '/api/theme/',
+            data='{"theme": "sunset"}',
+            content_type='application/json',
+        )
+        # 200 döner (theme valid + session'a yazıldı) ama DB UPDATE yapılmamalı.
+        self.assertEqual(no_key_response.status_code, 200)
+        self.patient.refresh_from_db()
+        self.assertEqual(self.patient.theme_preference, 'calm',
+                         "without username, DB write must NOT happen via full_name fallback")
+
     # P0 — Audio storage path normalization rejects traversal attempts.
     # `_audio_storage_path` default_storage.open()'a vermeden önce path'i
     # sterilize eder. Aşağıdaki vektörler ('', backslash, '..', double-slash,

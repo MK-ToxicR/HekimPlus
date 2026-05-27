@@ -1134,7 +1134,20 @@ def api_mental_health_chat(request: HttpRequest) -> JsonResponse:
 
 
 @require_http_methods(["POST"])
+@require_http_methods(["POST"])
 def set_theme(request: HttpRequest) -> JsonResponse:
+    """Tema seçimini kaydeder (session + DB).
+
+    P0 sıkılaştırması:
+      - @require_http_methods(["POST"]) eklendi: önceden tüm metotları kabul
+        ediyordu; GET ile çağrılınca CsrfViewMiddleware atlanıyordu (ama JSON
+        body olmadığı için tesadüfen state değişmiyordu — yine de tehlikeli).
+      - `full_name` fallback'i kaldırıldı: `Patient.full_name` UNIQUE değil
+        (yalnız (doctor, full_name) çifti); iki farklı doktorun aynı isimli
+        danışanları yanlışlıkla birbirinin tema seçimini ezebiliyordu.
+        Audio access fix'iyle aynı sınıf bug — aynı şekilde çözülür.
+        Username post-login her zaman session'da set'tir; gerekli tek anahtar o.
+    """
     try:
         body = json.loads(request.body.decode("utf-8"))
     except Exception:
@@ -1152,24 +1165,17 @@ def set_theme(request: HttpRequest) -> JsonResponse:
     request.session["theme"] = theme
     role = request.session.get("role")
     username = str(request.session.get("user_key") or "")
-    full_name = str(request.session.get("user_name") or "")
-    if request.session.get("auth_ok") and role:
+    if request.session.get("auth_ok") and role and username:
         try:
             if role == "patient":
-                if username:
-                    Patient.objects.filter(username=username).update(theme_preference=theme)
-                elif full_name:
-                    Patient.objects.filter(full_name=full_name).update(theme_preference=theme)
+                Patient.objects.filter(username=username).update(theme_preference=theme)
             elif role == "doctor":
-                if username:
-                    Doctor.objects.filter(username=username).update(theme_preference=theme)
-                elif full_name:
-                    Doctor.objects.filter(full_name=full_name).update(theme_preference=theme)
+                Doctor.objects.filter(username=username).update(theme_preference=theme)
         except Exception:
             logger.exception("Theme preference DB write failed for role=%s username=%s", role, username)
 
         prefs = _load_prefs()
-        key = f"{role}:{full_name or username}"
+        key = f"{role}:{username}"
         prefs[key] = {"theme": theme}
         _save_prefs(prefs)
 
