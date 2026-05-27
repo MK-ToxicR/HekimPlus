@@ -395,7 +395,15 @@ def upsert_patient_rows(rows: Sequence[Dict[str, Any]]) -> Dict[str, int]:
             continue
         doctor = _get_or_create_doctor_for_name(row.get('doctor_name') or '')
         existing = Patient.objects.filter(username=username).first()
-        approved = bool(row.get('approved', False)) or bool(existing.approved) if existing else bool(row.get('approved', False))
+        # OR-merge approval: yeni satır onayı veya mevcut DB onayı yeterli.
+        # NOT: Python'da `A or B if C else D` zaten `(A or B) if C else D` parse
+        # edilir (conditional-expression `or`'dan daha düşük precedence). Parens
+        # davranış için değil, okuyucu için açıkça yazıldı.
+        row_approved = bool(row.get('approved', False))
+        if existing is not None:
+            approved = row_approved or bool(existing.approved)
+        else:
+            approved = row_approved
         approved_at_value = row.get('approved_at') or (existing.approved_at if existing and existing.approved_at else None)
         if approved and not approved_at_value:
             approved_at_value = row.get('created_at') or unix_ts()
