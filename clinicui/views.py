@@ -1,5 +1,6 @@
 
 from __future__ import annotations
+import hmac
 import json
 import logging
 import mimetypes
@@ -933,10 +934,18 @@ def phone_check_view(request: HttpRequest) -> HttpResponse:
 
 
 def _send_new_sms_code(request: HttpRequest) -> str:
-    """Generate and store a new OTP (demo). Returns debug code."""
+    """Generate and store a new OTP (demo). Returns debug code.
+
+    P0 sıkılaştırması: plaintext OTP yalnız DEBUG modunda session'a yazılır.
+    Prod'da `sms_otp_debug` session'a hiç düşmez; varsa pop edilir (bir önceki
+    DEBUG run'dan kalmış olabilir).
+    """
     otp = _make_otp()
     request.session["sms_otp_hash"] = _otp_hash(otp)
-    request.session["sms_otp_debug"] = otp
+    if settings.DEBUG:
+        request.session["sms_otp_debug"] = otp
+    else:
+        request.session.pop("sms_otp_debug", None)
     now = int(time.time())
     request.session["sms_sent_at"] = now
     request.session["sms_expires_at"] = now + 180
@@ -1019,7 +1028,9 @@ def sms_verify_view(request: HttpRequest) -> HttpResponse:
             return render(request, "auth/sms_verify.html", ctx)
 
         otp_in = (request.POST.get("otp") or "").strip()
-        if _otp_hash(otp_in) != request.session.get("sms_otp_hash"):
+        # P0: constant-time compare — timing leak'ı engeller.
+        stored_hash = request.session.get("sms_otp_hash") or ""
+        if not hmac.compare_digest(_otp_hash(otp_in), stored_hash):
             ctx["error"] = "Kod hatalı. Lütfen tekrar deneyin."
             # keep timer accurate
             ctx["seconds_left"] = max(0, expires_at - now)
