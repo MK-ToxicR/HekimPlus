@@ -843,6 +843,22 @@ def register_view(request: HttpRequest) -> HttpResponse:
             ctx["error"] = "Bu kullanıcı adı zaten kayıtlı."
             return render(request, "auth/register.html", ctx)
 
+        # P0: AUTH_PASSWORD_VALIDATORS settings.py'de tanımlıydı ama register
+        # akışı bypass ediyordu — kullanıcılar `1234` gibi parolalarla kayıt
+        # olabiliyordu. Burada Django'nun standart validator zincirini
+        # zorluyoruz (min length 8, common password, numeric-only, user
+        # attribute similarity). Bir saldırgan dictionary attack yaparken
+        # ilk düşük asılı meyve bu — kapatıldı.
+        from django.contrib.auth.password_validation import validate_password
+        from django.core.exceptions import ValidationError
+        from backend_data.models import User as _UserModel
+        candidate_user = _UserModel(username=username, role=role)
+        try:
+            validate_password(password, user=candidate_user)
+        except ValidationError as exc:
+            ctx["error"] = " ".join(exc.messages)
+            return render(request, "auth/register.html", ctx)
+
         if role == "doctor":
             if clinic_code != "BU-CLINIC":
                 ctx["error"] = "Klinik kodu hatalı. Demo kodu: BU-CLINIC"

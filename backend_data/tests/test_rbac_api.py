@@ -354,6 +354,57 @@ class RBACAPITests(TestCase):
         )
         self.assertEqual(other_resp.status_code, 404)
 
+    # P0 — Kayıt akışı AUTH_PASSWORD_VALIDATORS'i zorlar.
+    #
+    # Önceki sürüm: AUTH_PASSWORD_VALIDATORS settings'te tanımlıydı ama
+    # register_view validate_password() çağırmıyordu — "1234" gibi parolalarla
+    # kayıt mümkündü. Bu test üç kötü parolayı reddedip bir güçlü parolayı
+    # kabul ettiğini doğrular.
+    def test_register_rejects_weak_passwords(self):
+        # Demo doktor seçimi için bir doktor zaten setUp'ta var (self.doctor).
+        weak_cases = [
+            ('1234', 'numeric'),     # NumericPasswordValidator + MinLength
+            ('abc', 'too short'),    # MinimumLengthValidator (default 8)
+            ('password', 'common'),  # CommonPasswordValidator
+        ]
+        client = Client()
+        for pwd, label in weak_cases:
+            with self.subTest(password=pwd, label=label):
+                response = client.post('/register/', {
+                    'role': 'patient',
+                    'username': f'weakpw_{label.replace(" ", "_")}',
+                    'full_name': 'Test User',
+                    'password': pwd,
+                    'phone': '+905321112742',
+                    'doctor_name': self.doctor.full_name,
+                    'consent_ack': 'on',
+                    'kvkk_ack': 'on',
+                })
+                # Form yeniden render edilir (200), kullanıcı oluşturulmaz.
+                self.assertEqual(response.status_code, 200, f"weak password {pwd!r} should re-render form")
+                self.assertFalse(
+                    User.objects.filter(username=f'weakpw_{label.replace(" ", "_")}').exists(),
+                    f"weak password {pwd!r} ({label}) should NOT create a user",
+                )
+
+        # Sanity: güçlü parola kabul edilir, register başarılı.
+        strong_response = client.post('/register/', {
+            'role': 'patient',
+            'username': 'strongpw_user',
+            'full_name': 'Strong User',
+            'password': 'Str0ngP@ssw0rd!',
+            'phone': '+905321112742',
+            'doctor_name': self.doctor.full_name,
+            'consent_ack': 'on',
+            'kvkk_ack': 'on',
+        })
+        # Başarılı register login sayfasına redirect eder.
+        self.assertIn(strong_response.status_code, (302, 200))
+        self.assertTrue(
+            User.objects.filter(username='strongpw_user').exists(),
+            "strong password should create a user",
+        )
+
     # P0 — doctor_approve_patient artık yalnız POST kabul eder.
     #
     # Önceki sürüm GET kabul ediyordu, bu da klasik CSRF/clickjack vektörü:
