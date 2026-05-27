@@ -354,6 +354,35 @@ class RBACAPITests(TestCase):
         )
         self.assertEqual(other_resp.status_code, 404)
 
+    # P0 — CSRF posture: session-auth JSON POST endpoint'leri token olmadan reddedilir.
+    #
+    # Audit özeti (docs/security_posture.md):
+    #   - MIDDLEWARE'de CsrfViewMiddleware aktif
+    #   - Proje genelinde @csrf_exempt sıfır
+    #   - Frontend X-CSRFToken header'ı gönderir (cookie/template'den okunur)
+    #
+    # Bu test middleware'in gerçekten POST'ları reddettiğini (Client'i CSRF-aware
+    # moda alarak) doğrular. Tek kanonik endpoint (/api/theme/) üzerinden kanıt
+    # yeterli — middleware sınıf-bazlı, her endpoint için ayrı kontrol gerekmiyor.
+    def test_csrf_middleware_rejects_session_post_without_token(self):
+        csrf_client = Client(enforce_csrf_checks=True)
+        # Önce session'a auth_ok ve role ekle (CSRF kontrolü auth'tan ÖNCE çalışır
+        # ama view body session check yapıyor; auth+csrf birlikte test edilebilir).
+        session = csrf_client.session
+        session['auth_ok'] = True
+        session['role'] = 'patient'
+        session['user_key'] = self.patient.username
+        session['user_name'] = self.patient.full_name
+        session.save()
+
+        response = csrf_client.post(
+            '/api/theme/',
+            data='{"theme": "calm"}',
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 403,
+                         "CSRF middleware must reject POSTs without X-CSRFToken")
+
     # P0 — login_view session-scoped brute-force lockout.
     #
     # Önceki sürüm: function-based login_view DRF throttle scope'unun dışında
