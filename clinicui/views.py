@@ -1324,6 +1324,8 @@ def save_daily_record(request: HttpRequest) -> JsonResponse:
     request.session["last_mood"] = mood
     # FR-6: danışana yalnız self-report tabanlı risk etiketi dönüşlür;
     # AI/risk engine çıktıları (risk_level/risk_score/emotion_label) burada sızdırılmaz.
+    # Transcript artık `/api/transcribe/` üzerinden submit-öncesi FE input'una doluyor;
+    # bu endpoint'in yanıtında tekrar göndermek gereksiz.
     return JsonResponse({
         "ok": True,
         "risk": risk,
@@ -1331,6 +1333,50 @@ def save_daily_record(request: HttpRequest) -> JsonResponse:
         "has_record_today": True,
     })
 
+
+@require_http_methods(["POST"])
+def transcribe_audio_view(request: HttpRequest) -> JsonResponse:
+    """STT-only endpoint: hasta sesini gönderir, transkripti döner. DiaryEntry
+    yaratmaz; ses dosyası `diary_audio/<patient>/<ts>_<ad>` altında persist edilir
+    ve final `/api/daily-record/` POST'una kadar orphan kalır (final POST audio'yu
+    yeniden yükleyip ayrı timestamp ile yazar — known trade-off, T1#R1/R2)."""
+    if request.session.get("auth_ok") is not True or request.session.get("role") != "patient":
+        return JsonResponse({"ok": False, "error": "unauthorized"}, status=403)
+    patient_name = request.session.get("user_name") or "Danışan"
+    patient_key = request.session.get("user_key") or _slugify_name(patient_name)
+    timestamp = int(time.time())
+    audio_upload = request.FILES.get("audio") or request.FILES.get("file")
+    if audio_upload is None:
+        return JsonResponse({"ok": False, "error": "audio_required"}, status=400)
+    try:
+        audio_uri = _store_audio_upload(audio_upload, patient_key=patient_key, timestamp=timestamp)
+    except ValueError as exc:
+        return JsonResponse({"ok": False, "error": str(exc)}, status=400)
+    try:
+        from clinicui.services.stt import get_stt_backend
+        stt_result = get_stt_backend().transcribe(audio_uri)
+    except Exception:
+        # PII: ses içeriği / transcript metni loglanmaz; stacktrace whisper.py
+        # tarafında log.exception ile zaten yazılıyor (mock_fallback path'i de dahil).
+        logger.exception("Transcribe endpoint failed: audio_uri=%s", audio_uri)
+        return JsonResponse({"ok": False, "error": "stt_failed"}, status=500)
+    # Log disiplini storage.py:711-732 ile aynı — sadece metadata, hiç text.
+    if stt_result.text:
+        logger.info(
+            'Transcribe done: patient_key=%s provider=%s latency_ms=%s text_len=%s',
+            patient_key, stt_result.provider, stt_result.latency_ms, len(stt_result.text),
+        )
+    else:
+        logger.warning(
+            'Transcribe produced empty transcript: patient_key=%s audio_uri=%s provider=%s latency_ms=%s',
+            patient_key, audio_uri, stt_result.provider, stt_result.latency_ms,
+        )
+    return JsonResponse({
+        "ok": True,
+        "transcript": stt_result.text or "",
+        "provider": stt_result.provider,
+        "latency_ms": stt_result.latency_ms,
+    })
 
 
 @require_http_methods(["GET"])

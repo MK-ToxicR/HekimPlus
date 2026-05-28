@@ -20,6 +20,7 @@ urlpatterns = [
     path("api/theme/", views.set_theme),
     path("api/mental-health/chat/", views.api_mental_health_chat),
     path("api/daily-record/", views.save_daily_record),
+    path("api/transcribe/", views.transcribe_audio_view),
     path("api/backend/doctor/patients/", views.api_backend_doctor_patients),
     path("api/backend/patient/history/", views.api_backend_patient_history),
     path("api/backend/diary/<str:diary_id>/audio/", views.api_backend_diary_audio),

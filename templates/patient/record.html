@@ -199,6 +199,13 @@
 	  }
 
 	  async function start(){
+	    // Önceki transcribe in-flight ise iptal et — yeni kayıt eskisinin
+	    // yanıtını input'a düşürmesin (race önlenir).
+	    if(window.__transcribeAbort){
+	      try{ window.__transcribeAbort.abort(); }catch(_){ }
+	      window.__transcribeAbort = null;
+	    }
+	    window.__transcribeDone = false;
 	    recording = true;
 	    micBtn.classList.add("rec");
 	    recBadge.className = "badgex warn";
@@ -328,12 +335,13 @@
   }
 
   function submitDailyRecord(text){
-    // Boş metin + audio durumu: kullanıcı sadece sesli kayıt gönderiyor;
-    // gerçek transcript backend STT'den sonra (submitSleep) bubble olarak eklenecek.
+    // Yeni akışta `text` normalde transcribe sonrası input'a düşen (varsa kullanıcı
+    // tarafından düzenlenmiş) metindir. Audio-only path (transcribe boş döndü +
+    // kullanıcı elle yazmadı) hâlâ destekleniyor; o durumda yansız bir baloncuk.
     if(text){
       addOutgoing("🎙️ Ses Kaydı (metin): " + text);
     }else{
-      addOutgoing("🎙️ Sesli kayıt gönderildi (metin sonra eklenecek)");
+      addOutgoing("🎙️ Ses kaydı eklendi");
     }
     recordText.value = "";
 
@@ -384,6 +392,51 @@
     recordText.placeholder = "Uyku (iyi/orta/kötü)";
   }
 
+	  // Transcribe akışı: kullanıcı Gönder'e ilk basışta audio sunucuya gider,
+	  // transkript dönerse input alanına dolar. İkinci Gönder commit'e yarar.
+	  // window.__transcribeDone: aynı kayıt için tekrar çağrılmasın diye flag.
+	  // window.__transcribeAbort: yeni kayıt başlarken eski isteği iptal eder.
+	  async function transcribeAudio(blob, signal){
+	    try{
+	      const form = new FormData();
+	      form.append("audio", blob, "daily-record.webm");
+	      const res = await fetch("/api/transcribe/", {
+	        method: "POST",
+	        headers: {"X-CSRFToken": getCookie("csrftoken")},
+	        body: form,
+	        signal
+	      });
+	      return await res.json();
+	    }catch(e){
+	      // AbortError (yeni kayıt başladı) sessizce yutulur; diğer hatalar
+	      // FE'de boş transkript ile aynı davranışa düşer.
+	      if(e && e.name === "AbortError"){ return {ok:false, aborted:true}; }
+	      return {ok:false};
+	    }
+	  }
+
+	  // Transcribe sırasında UI kilidi: kullanıcı arada başka butona basıp race
+	  // yaratmasın. analyzeSpinner mevcut DOM elementi (record.html üst tarafta).
+	  function setControlsBusy(busy){
+	    const els = [micBtn, sendBtn, resetBtn, recordText];
+	    for(const el of els){ if(el) el.disabled = !!busy; }
+	    if(busy){
+	      window.__recordPlaceholderPrev = recordText.placeholder;
+	      recordText.placeholder = "Sesli kayıt çözümleniyor...";
+	      if(typeof analyzeSpinner !== "undefined" && analyzeSpinner){
+	        analyzeSpinner.style.display = "inline-block";
+	      }
+	    }else{
+	      if(window.__recordPlaceholderPrev !== undefined){
+	        recordText.placeholder = window.__recordPlaceholderPrev;
+	        window.__recordPlaceholderPrev = undefined;
+	      }
+	      if(typeof analyzeSpinner !== "undefined" && analyzeSpinner){
+	        analyzeSpinner.style.display = "none";
+	      }
+	    }
+	  }
+
 	  async function persistDailyRecord(payload){
 	    try{
 	      const audio = window.__lastAudioBlob;
@@ -428,19 +481,8 @@
     };
     const apiResp = await persistDailyRecord(payload);
 	    if(apiResp && apiResp.ok){
-	      // STT transcript bubble: yalnız backend STT pipeline çalıştıysa
-	      // (audio yüklendi + kullanıcı metni boştu) ve metin gerçekten çıktıysa göster.
-	      // Kullanıcı kendi metnini yazdıysa zaten outgoing bubble'da göründü, tekrar etme.
-	      if(apiResp.audio_processed){
-	        if(apiResp.transcript){
-	          // Transcript backend'den geliyor; addIncoming innerHTML kullandığı için
-	          // dış kaynaklı metin XSS riski oluşturmasın diye escape ediyoruz.
-	          const safe = String(apiResp.transcript).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
-	          addIncoming(`🗒️ Sesli kaydının metni şöyle çıkarıldı:<br><em>"${safe}"</em>`);
-	        }else{
-	          addIncoming("🗒️ Sesli kaydın güvenli biçimde saklandı; otomatik metin çıkartılamadı. Hekimin ses kaydını dinleyebilir.");
-	        }
-	      }
+	      // Transkript artık submit öncesi input'ta görüldü ve düzenlenebilir
+	      // outgoing bubble olarak çıktı; bu noktada sadece final teyit mesajı.
 	      addIncoming(`Teşekkürler. Not aldım ✅ Analiz tamamlandı. Risk seviyesi: ${apiResp.risk}. Bugünkü kaydın hekim paneline yansıtıldı.`);
 	    }else{
 	      addIncoming("Teşekkürler. Not aldım ✅ Bugünkü kaydın tamamlandı. Yarın tekrar beklerim.");
@@ -451,8 +493,34 @@
 	    lockUntilMidnight();
 	  }
 
-  sendBtn.addEventListener("click", () => {
+  sendBtn.addEventListener("click", async () => {
     const text = (recordText.value || "").trim();
+    // Record aşaması + ses var + input boş + henüz transcribe etmedik:
+    // ilk Gönder transcribe çağrısı. Stage advance ETME — kullanıcı metni
+    // inceleyip düzenlesin, ikinci Gönder ile commit'e geçer.
+    if(stage === "record" && audioBlob && audioBlob.size > 0 && !text && !window.__transcribeDone){
+      setControlsBusy(true);
+      window.__transcribeAbort = new AbortController();
+      const resp = await transcribeAudio(audioBlob, window.__transcribeAbort.signal);
+      window.__transcribeAbort = null;
+      setControlsBusy(false);
+      if(resp && resp.aborted){
+        // Yeni kayıt başlatıldı; sessizce çık.
+        return;
+      }
+      window.__transcribeDone = true;
+      if(resp && resp.ok && resp.transcript){
+        recordText.value = resp.transcript;
+        recordText.focus();
+      }else{
+        // Boş transkript veya hata: input boş kalır. Kullanıcı elle yazabilir
+        // veya boş Gönder ile audio-only persist edebilir.
+        recordText.value = "";
+        recordText.focus();
+      }
+      return;
+    }
+
     // record aşamasında: metin boş ama audio varsa devam (yalnız sesli kayıt).
     // Diğer aşamalarda (stres/mood/sleep) metin hâlâ zorunlu.
     if(!text){

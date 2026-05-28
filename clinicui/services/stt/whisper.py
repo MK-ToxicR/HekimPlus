@@ -131,11 +131,23 @@ class FasterWhisperSTTBackend:
             # transcribe(...) hemen döner; segments bir generator, iterate
             # edildiğinde gerçek inference koşar. VAD filter sessiz blokları
             # atlar → hem hız hem temizlik kazancı.
+            # vad_parameters: Silero VAD varsayılan threshold=0.5 kısa/alçak
+            # sesli Türkçe kayıtlarda tüm segmentleri eleyip boş transkript
+            # üretiyordu (ampirik). 0.3'e indirip min konuşma süresini de
+            # düşürerek tek-heceli yanıtlar (evet/hayır/tamam) ve sessiz
+            # mikrofon başlangıçları yine konuşma sayılıyor. Halüsinasyona
+            # düşmemek için sıfıra inmiyor; Whisper'ın kendi no_speech_threshold
+            # filtresi ikincil koruma sağlıyor.
             segments, info = model.transcribe(
                 tmp_path,
                 language=self.language,
                 beam_size=self.beam_size,
                 vad_filter=True,
+                vad_parameters={
+                    "threshold": 0.3,
+                    "min_speech_duration_ms": 150,
+                    "min_silence_duration_ms": 500,
+                },
             )
             text = " ".join((segment.text or "").strip() for segment in segments).strip()
             duration = float(getattr(info, "duration", 0.0) or 0.0)

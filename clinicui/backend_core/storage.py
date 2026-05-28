@@ -703,18 +703,32 @@ def run_analysis_for_entry(
         if not entry.transcript_text and entry.audio_uri:
             from clinicui.services.stt import get_stt_backend
             stt_result = get_stt_backend().transcribe(entry.audio_uri)
+            # STT denendi → sonucu (boş olsa bile) yaz. "Hiç denenmedi" ile
+            # "denendi ama boş döndü/hata oldu" arasındaki farkı updated_at +
+            # log seviyesi koruyor. provider stt_result üzerinden (faster-whisper /
+            # +mock_fallback / +error_fallback) gözlenebilir.
+            # update_fields: auto_now olan updated_at'ı da explicit yazıyoruz.
+            entry.transcript_text = stt_result.text
+            entry.save(update_fields=['transcript_text', 'updated_at'])
             if stt_result.text:
-                entry.transcript_text = stt_result.text
-                # update_fields ile yalnızca bu iki kolonu yaz; update_at
-                # auto_now olduğu için ona da dokunmamız gerekiyor.
-                entry.save(update_fields=['transcript_text', 'updated_at'])
-            logger.info(
-                'STT done: diary_id=%s provider=%s latency_ms=%s text_len=%s',
-                entry.id,
-                stt_result.provider,
-                stt_result.latency_ms,
-                len(stt_result.text or ''),
-            )
+                logger.info(
+                    'STT done: diary_id=%s provider=%s latency_ms=%s text_len=%s',
+                    entry.id,
+                    stt_result.provider,
+                    stt_result.latency_ms,
+                    len(stt_result.text),
+                )
+            else:
+                # PII: transkript içeriği loglanmaz; yalnız teşhis metadata'sı.
+                # provider sonekinden (+error_fallback / +mock_fallback) hata tipi
+                # ayrıştırılabilir; stacktrace zaten whisper.py'de log.exception ile yazıldı.
+                logger.warning(
+                    'STT produced empty transcript: diary_id=%s audio_uri=%s provider=%s latency_ms=%s',
+                    entry.id,
+                    entry.audio_uri,
+                    stt_result.provider,
+                    stt_result.latency_ms,
+                )
 
         # AI/NLP çıktısı değişse bile DB persist noktası burada sabit kalır.
         # Hangi backend ürettiği AnalysisResult.source'a yazılır
