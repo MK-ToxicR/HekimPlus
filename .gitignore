@@ -43,3 +43,11 @@ CLAUDE.md
 # SLA bench (P1-9) — Common Voice TR'den indirilen örnekler ve bench çıktıları
 data/bench_audio/
 docs/sla_results.json
+
+# Legacy / pre-Argon2 demo credentials and seed snapshots — do NOT re-track
+Hekim.txt
+Danisan.txt
+backend_state.json
+daily_records.json
+_patients_script.js
+Önemli düzeltmeler.md

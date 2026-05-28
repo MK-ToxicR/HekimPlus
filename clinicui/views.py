@@ -1188,7 +1188,6 @@ def api_mental_health_chat(request: HttpRequest) -> JsonResponse:
 
 
 @require_http_methods(["POST"])
-@require_http_methods(["POST"])
 def set_theme(request: HttpRequest) -> JsonResponse:
     """Tema seçimini kaydeder (session + DB).
 
@@ -1477,7 +1476,6 @@ def profile_view(request: HttpRequest) -> HttpResponse:
             "phone_masked": _mask_phone(phone),
             "phone_full": phone,
             "clinic_code": (rec.get("clinic_code") if rec else "") or "—",
-            "clinic_masked": _mask_all((rec.get("clinic_code") if rec else "") or "—"),
             "clinic_masked": _mask_all((rec.get("clinic_code") if rec else "") or "—"),
             "doctor_name": (rec.get("doctor_name") if rec else "") or "—",
             "member_since": "2025-12" if settings.DEBUG else "—",

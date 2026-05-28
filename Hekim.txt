@@ -1,3 +1,0 @@
-{"username":"mehmet.dikmen","password":"1234","full_name":"Mehmet Dikmen","clinic_code":"BU-CLINIC","phone":"+905321112742"}
-{"username":"emre.sumer","password":"1234","full_name":"Emre Sümer","clinic_code":"BU-CLINIC","phone":"+905321112742"}
-{"username":"cagatay.erdas","password":"1234","full_name":"Çağatay Berke Erdaş","clinic_code":"BU-CLINIC","phone":"+905321112742"}
