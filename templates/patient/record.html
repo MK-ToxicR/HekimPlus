@@ -113,9 +113,13 @@
   window.__HAS_RECORD_TODAY__ = {{ has_record_today|yesno:"true,false" }};
   function getCookie(name){ const v = `; ${document.cookie}`; const parts = v.split(`; ${name}=`); if(parts.length===2) return parts.pop().split(`;`).shift(); return ""; }
 
-  let recording = false;
-  let sec = 0;
-  let timer = null;
+	  let recording = false;
+	  let sec = 0;
+	  let timer = null;
+	  let mediaRecorder = null;
+	  let mediaStream = null;
+	  let audioChunks = [];
+	  let audioBlob = null;
 
   const analyzeSpinner = document.getElementById("analyzeSpinner");
   const recTimer = document.getElementById("recTimer");
@@ -159,51 +163,88 @@
     recordChat.scrollTop = recordChat.scrollHeight;
   }
 
-  function start(){
-    recording = true;
-    micBtn.classList.add("rec");
-    recBadge.className = "badgex warn";
-    recBadge.textContent = "Kayıt Alınıyor";
-    sendBtn.style.display = "none";
-    resetBtn.style.display = "none";
-    timer = setInterval(() => { sec++; renderTime(); }, 1000);
-  }
+	  async function startAudioCapture(){
+	    audioChunks = [];
+	    audioBlob = null;
+	    window.__lastAudioBlob = null;
+	    if(!navigator.mediaDevices || !window.MediaRecorder){
+	      return;
+	    }
+	    try{
+	      mediaStream = await navigator.mediaDevices.getUserMedia({audio: true});
+	      mediaRecorder = new MediaRecorder(mediaStream);
+	      mediaRecorder.addEventListener("dataavailable", (event) => {
+	        if(event.data && event.data.size > 0){ audioChunks.push(event.data); }
+	      });
+	      mediaRecorder.addEventListener("stop", () => {
+	        const mimeType = mediaRecorder && mediaRecorder.mimeType ? mediaRecorder.mimeType : "audio/webm";
+	        audioBlob = new Blob(audioChunks, {type: mimeType});
+	        window.__lastAudioBlob = audioBlob;
+	      });
+	      mediaRecorder.start();
+	    }catch(e){
+	      mediaRecorder = null;
+	      mediaStream = null;
+	    }
+	  }
+
+	  function stopAudioCapture(){
+	    if(mediaRecorder && mediaRecorder.state !== "inactive"){
+	      mediaRecorder.stop();
+	    }
+	    if(mediaStream){
+	      mediaStream.getTracks().forEach((track) => track.stop());
+	      mediaStream = null;
+	    }
+	  }
+
+	  async function start(){
+	    // Önceki transcribe in-flight ise iptal et — yeni kayıt eskisinin
+	    // yanıtını input'a düşürmesin (race önlenir).
+	    if(window.__transcribeAbort){
+	      try{ window.__transcribeAbort.abort(); }catch(_){ }
+	      window.__transcribeAbort = null;
+	    }
+	    window.__transcribeDone = false;
+	    recording = true;
+	    micBtn.classList.add("rec");
+	    recBadge.className = "badgex warn";
+	    recBadge.textContent = "Kayıt Alınıyor";
+	    sendBtn.style.display = "none";
+	    resetBtn.style.display = "none";
+	    await startAudioCapture();
+	    timer = setInterval(() => { sec++; renderTime(); }, 1000);
+	  }
 
   function stop(){
     recording = false;
     micBtn.classList.remove("rec");
+
+	    if(timer){ clearInterval(timer); timer = null; }
+	    stopAudioCapture();
+
+    // Sahte istemci-tarafı transcript placeholder'ı kaldırıldı. Artık metin
+    // backend STT pipeline'ından geliyor (persist response'unda transcript field).
+    // Input boş bırakılırsa Gönder butonu yalnız audio ile devam eder.
+    analyzeSpinner.style.display = "none";
     recBadge.className = "badgex ok";
-    recBadge.textContent = "Analiz Ediliyor...";
+    // audioBlob mediaRecorder.onstop'ta async set edildiği için burada henüz null.
+    // sec timer'ı kayıt boyunca arttığından, "kayıt yapıldı mı" sorusu için doğru sinyal.
+    recBadge.textContent = (sec > 0) ? "Ses kaydı hazır — Gönder'e tıkla" : "Hazır";
 
-    if(timer){ clearInterval(timer); timer = null; }
+    recordText.focus();
 
-    // spinner aç
-    analyzeSpinner.style.display = "inline-block";
-
-    // STT analizi için kısa istemci gecikmesi
-    setTimeout(() => {
-      analyzeSpinner.style.display = "none";
-      recBadge.className = "badgex ok";
-      recBadge.textContent = "Metin Hazır (Düzenleyebilirsin)";
-
-      const transcript = (sec > 3)
-        ? "Bugün biraz kaygılıyım. Uyku düzenim bozuldu ve gün içinde yorgun hissettim."
-        : "Kısa bir sesli not bıraktım.";
-
-      // ÖNEMLİ: chat'e otomatik basma -> input içine yaz
-      recordText.value = transcript;
-      recordText.focus();
-      recordText.setSelectionRange(recordText.value.length, recordText.value.length);
-    
-      // Kayıt durunca butonlar geri gelsin
-      sendBtn.style.display = "inline-block";
-      resetBtn.style.display = "inline-block";
-}, 900);
+    sendBtn.style.display = "inline-block";
+    resetBtn.style.display = "inline-block";
   }
 
   function resetAll(){
-    recording = false;
-    if(timer){ clearInterval(timer); timer = null; }
+	    recording = false;
+	    if(timer){ clearInterval(timer); timer = null; }
+	    stopAudioCapture();
+	    audioChunks = [];
+	    audioBlob = null;
+	    window.__lastAudioBlob = null;
     sec = 0; renderTime();
 
     micBtn.classList.remove("rec");
@@ -215,13 +256,13 @@
     addIncoming("Kayıt sıfırlandı. Yeniden başlayabilirsin.");
   }
 
-  micBtn.addEventListener("click", () => {
-    if(!recording){
-      // Start
-      if(sec === 0){
-        addIncoming("Kayıt başladı. Konuşabilirsin.");
-      }
-      start();
+	  micBtn.addEventListener("click", async () => {
+	    if(!recording){
+	      // Start
+	      if(sec === 0){
+	        addIncoming("Kayıt başladı. Konuşabilirsin.");
+	      }
+	      await start();
     }else{
       // Stop
       stop();
@@ -294,7 +335,14 @@
   }
 
   function submitDailyRecord(text){
-    addOutgoing("🎙️ Ses Kaydı (metin): " + text);
+    // Yeni akışta `text` normalde transcribe sonrası input'a düşen (varsa kullanıcı
+    // tarafından düzenlenmiş) metindir. Audio-only path (transcribe boş döndü +
+    // kullanıcı elle yazmadı) hâlâ destekleniyor; o durumda yansız bir baloncuk.
+    if(text){
+      addOutgoing("🎙️ Ses Kaydı (metin): " + text);
+    }else{
+      addOutgoing("🎙️ Ses kaydı eklendi");
+    }
     recordText.value = "";
 
     recBadge.className = "badgex ok";
@@ -344,11 +392,71 @@
     recordText.placeholder = "Uyku (iyi/orta/kötü)";
   }
 
-  async function persistDailyRecord(payload){
-    try{
-      const res = await fetch(window.__DAILY_RECORD_API__, {
-        method: "POST",
-        headers: {"Content-Type": "application/json", "X-CSRFToken": getCookie("csrftoken")},
+	  // Transcribe akışı: kullanıcı Gönder'e ilk basışta audio sunucuya gider,
+	  // transkript dönerse input alanına dolar. İkinci Gönder commit'e yarar.
+	  // window.__transcribeDone: aynı kayıt için tekrar çağrılmasın diye flag.
+	  // window.__transcribeAbort: yeni kayıt başlarken eski isteği iptal eder.
+	  async function transcribeAudio(blob, signal){
+	    try{
+	      const form = new FormData();
+	      form.append("audio", blob, "daily-record.webm");
+	      const res = await fetch("/api/transcribe/", {
+	        method: "POST",
+	        headers: {"X-CSRFToken": getCookie("csrftoken")},
+	        body: form,
+	        signal
+	      });
+	      return await res.json();
+	    }catch(e){
+	      // AbortError (yeni kayıt başladı) sessizce yutulur; diğer hatalar
+	      // FE'de boş transkript ile aynı davranışa düşer.
+	      if(e && e.name === "AbortError"){ return {ok:false, aborted:true}; }
+	      return {ok:false};
+	    }
+	  }
+
+	  // Transcribe sırasında UI kilidi: kullanıcı arada başka butona basıp race
+	  // yaratmasın. analyzeSpinner mevcut DOM elementi (record.html üst tarafta).
+	  function setControlsBusy(busy){
+	    const els = [micBtn, sendBtn, resetBtn, recordText];
+	    for(const el of els){ if(el) el.disabled = !!busy; }
+	    if(busy){
+	      window.__recordPlaceholderPrev = recordText.placeholder;
+	      recordText.placeholder = "Sesli kayıt çözümleniyor...";
+	      if(typeof analyzeSpinner !== "undefined" && analyzeSpinner){
+	        analyzeSpinner.style.display = "inline-block";
+	      }
+	    }else{
+	      if(window.__recordPlaceholderPrev !== undefined){
+	        recordText.placeholder = window.__recordPlaceholderPrev;
+	        window.__recordPlaceholderPrev = undefined;
+	      }
+	      if(typeof analyzeSpinner !== "undefined" && analyzeSpinner){
+	        analyzeSpinner.style.display = "none";
+	      }
+	    }
+	  }
+
+	  async function persistDailyRecord(payload){
+	    try{
+	      const audio = window.__lastAudioBlob;
+	      if(audio && audio.size > 0){
+	        const form = new FormData();
+	        form.append("record_text", payload.record_text || "");
+	        form.append("stress", String(payload.stress || 0));
+	        form.append("mood", payload.mood || "normal");
+	        form.append("sleep", payload.sleep || "Orta");
+	        form.append("audio", audio, "daily-record.webm");
+	        const res = await fetch(window.__DAILY_RECORD_API__, {
+	          method: "POST",
+	          headers: {"X-CSRFToken": getCookie("csrftoken")},
+	          body: form
+	        });
+	        return await res.json();
+	      }
+	      const res = await fetch(window.__DAILY_RECORD_API__, {
+	        method: "POST",
+	        headers: {"Content-Type": "application/json", "X-CSRFToken": getCookie("csrftoken")},
         body: JSON.stringify(payload)
       });
       return await res.json();
@@ -372,17 +480,56 @@
       sleep: map[t] || "Orta"
     };
     const apiResp = await persistDailyRecord(payload);
-    if(apiResp && apiResp.ok){
-      addIncoming(`Teşekkürler. Not aldım ✅ Analiz tamamlandı. Risk seviyesi: ${apiResp.risk}. Bugünkü kaydın hekim paneline yansıtıldı.`);
-    }else{
-      addIncoming("Teşekkürler. Not aldım ✅ Bugünkü kaydın tamamlandı. Yarın tekrar beklerim.");
-    }
-    lockUntilMidnight();
-  }
+	    if(apiResp && apiResp.ok){
+	      // Transkript artık submit öncesi input'ta görüldü ve düzenlenebilir
+	      // outgoing bubble olarak çıktı; bu noktada sadece final teyit mesajı.
+	      addIncoming(`Teşekkürler. Not aldım ✅ Analiz tamamlandı. Risk seviyesi: ${apiResp.risk}. Bugünkü kaydın hekim paneline yansıtıldı.`);
+	    }else{
+	      addIncoming("Teşekkürler. Not aldım ✅ Bugünkü kaydın tamamlandı. Yarın tekrar beklerim.");
+	    }
+	    audioChunks = [];
+	    audioBlob = null;
+	    window.__lastAudioBlob = null;
+	    lockUntilMidnight();
+	  }
 
-  sendBtn.addEventListener("click", () => {
+  sendBtn.addEventListener("click", async () => {
     const text = (recordText.value || "").trim();
-    if(!text) return;
+    // Record aşaması + ses var + input boş + henüz transcribe etmedik:
+    // ilk Gönder transcribe çağrısı. Stage advance ETME — kullanıcı metni
+    // inceleyip düzenlesin, ikinci Gönder ile commit'e geçer.
+    if(stage === "record" && audioBlob && audioBlob.size > 0 && !text && !window.__transcribeDone){
+      setControlsBusy(true);
+      window.__transcribeAbort = new AbortController();
+      const resp = await transcribeAudio(audioBlob, window.__transcribeAbort.signal);
+      window.__transcribeAbort = null;
+      setControlsBusy(false);
+      if(resp && resp.aborted){
+        // Yeni kayıt başlatıldı; sessizce çık.
+        return;
+      }
+      window.__transcribeDone = true;
+      if(resp && resp.ok && resp.transcript){
+        recordText.value = resp.transcript;
+        recordText.focus();
+      }else{
+        // Boş transkript veya hata: input boş kalır. Kullanıcı elle yazabilir
+        // veya boş Gönder ile audio-only persist edebilir.
+        recordText.value = "";
+        recordText.focus();
+      }
+      return;
+    }
+
+    // record aşamasında: metin boş ama audio varsa devam (yalnız sesli kayıt).
+    // Diğer aşamalarda (stres/mood/sleep) metin hâlâ zorunlu.
+    if(!text){
+      if(stage === "record" && audioBlob && audioBlob.size > 0){
+        submitDailyRecord("");
+        return;
+      }
+      return;
+    }
 
     if(stage === "record") submitDailyRecord(text);
     else if(stage === "stress") submitStressScore(text);

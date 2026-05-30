@@ -801,7 +801,8 @@
     if(!notifId) return;
     btn.disabled = true;
     try{
-      const res = await fetch('/api/notifications/mark-read/', {method:'POST', headers:{'Content-Type':'application/json'}, credentials:'same-origin', body: JSON.stringify({id:notifId})});
+      const csrfToken = (document.querySelector('[name=csrfmiddlewaretoken]')||{}).value || '';
+      const res = await fetch('/api/notifications/mark-read/', {method:'POST', headers:{'Content-Type':'application/json', 'X-CSRFToken': csrfToken}, credentials:'same-origin', body: JSON.stringify({id:notifId})});
       const data = await res.json();
       if(data && data.ok){
         item.remove();

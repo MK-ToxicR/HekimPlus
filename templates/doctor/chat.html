@@ -358,20 +358,24 @@
     if(!items.length){
       return `<div class="muted" style="font-weight:900;">${esc(c.name)} için kayıt geçmişi bulunamadı.</div>`;
     }
-    return items.map(item => `
-      <div class="p-3 mb-2" style="border:1px solid var(--line); border-radius:18px;">
-        <div class="d-flex align-items-center justify-content-between gap-2">
-          <div style="font-weight:900;">${esc(item.created_at_iso || "Kayıt")}</div>
-          <span class="badgex ${String(item.risk_level || "").toUpperCase() === "HIGH" ? "warn" : String(item.risk_level || "").toUpperCase() === "MEDIUM" ? "mid" : "ok"}">${esc(item.risk_level || "LOW")}</span>
+    return items.map(item => {
+      const audioUrl = item.audio_url || item.audio_uri || "";
+      return `
+        <div class="p-3 mb-2" style="border:1px solid var(--line); border-radius:18px;">
+          <div class="d-flex align-items-center justify-content-between gap-2">
+            <div style="font-weight:900;">${esc(item.created_at_iso || "Kayıt")}</div>
+            <span class="badgex ${String(item.risk_level || "").toUpperCase() === "HIGH" ? "warn" : String(item.risk_level || "").toUpperCase() === "MEDIUM" ? "mid" : "ok"}">${esc(item.risk_level || "LOW")}</span>
+          </div>
+          <div class="muted mt-2" style="font-size:13px;">${esc(item.record_text || "Metin bulunmuyor.")}</div>
+          ${audioUrl ? `<a class="btn btn-soft btn-sm mt-2" href="${esc(audioUrl)}" target="_blank" rel="noopener">Ses kaydını aç</a>` : ``}
+          <div class="mt-2" style="display:grid; gap:8px;">
+            <div class="d-flex justify-content-between" style="border:1px solid var(--line); border-radius:14px; padding:8px 10px;"><div style="font-weight:900;">Stres</div><div class="muted" style="font-weight:900;">${esc(item.stress)}/10</div></div>
+            <div class="d-flex justify-content-between" style="border:1px solid var(--line); border-radius:14px; padding:8px 10px;"><div style="font-weight:900;">Duygu durumu</div><div class="muted" style="font-weight:900;">${esc(item.mood || "normal")}</div></div>
+            <div class="d-flex justify-content-between" style="border:1px solid var(--line); border-radius:14px; padding:8px 10px;"><div style="font-weight:900;">Uyku</div><div class="muted" style="font-weight:900;">${esc(item.sleep || "—")}</div></div>
+          </div>
         </div>
-        <div class="muted mt-2" style="font-size:13px;">${esc(item.record_text || "Metin bulunmuyor.")}</div>
-        <div class="mt-2" style="display:grid; gap:8px;">
-          <div class="d-flex justify-content-between" style="border:1px solid var(--line); border-radius:14px; padding:8px 10px;"><div style="font-weight:900;">Stres</div><div class="muted" style="font-weight:900;">${esc(item.stress)}/10</div></div>
-          <div class="d-flex justify-content-between" style="border:1px solid var(--line); border-radius:14px; padding:8px 10px;"><div style="font-weight:900;">Duygu durumu</div><div class="muted" style="font-weight:900;">${esc(item.mood || "normal")}</div></div>
-          <div class="d-flex justify-content-between" style="border:1px solid var(--line); border-radius:14px; padding:8px 10px;"><div style="font-weight:900;">Uyku</div><div class="muted" style="font-weight:900;">${esc(item.sleep || "—")}</div></div>
-        </div>
-      </div>
-    `).join("");
+      `;
+    }).join("");
   }
 
   function filesHtml(c){

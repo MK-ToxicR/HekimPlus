@@ -7,7 +7,7 @@ from django.db.models import Prefetch
 
 from backend_data.models import AIChatLog, AnalysisResult, DiaryEntry, Doctor, Notification, Patient
 from backend_data.utils import dt_from_ts, stable_id, ts_iso, unix_ts
-from .analysis import assess_risk
+from .pipeline import enqueue_diary_analysis
 from .storage import (
     ensure_doctor_for_name,
     ensure_patient_for_runtime,
@@ -19,6 +19,7 @@ from .storage import (
     serialize_analysis,
     serialize_diary_entry,
     serialize_daily_record_payload,
+    diary_audio_access_url,
     serialize_notification,
 )
 
@@ -41,12 +42,25 @@ def _doctor_for_name(doctor_name: str) -> Doctor | None:
 
 
 def process_daily_record_backend(*, hekim_file: str, danisan_file: str, payload: Dict[str, Any]) -> Dict[str, Any]:
-    import_daily_record_payloads([payload])
+    # P0-1 — NFR-3, M-4: Live request akışında analiz request thread'inde
+    # çalışmaz. İki aşama: (1) DiaryEntry persist (atomik); (2) atomik
+    # transaction kapandıktan sonra `enqueue_diary_analysis` ile kuyrukla
+    # (Celery yoksa sync fallback). Bu sayede ANALYSIS_PIPELINE_MODE=celery
+    # ile uygulama anında 200 döner; STT+NLP arka planda yürür.
+    summary = import_daily_record_payloads([payload], run_analysis=False)
+    diary_ids = summary.get('diary_ids') or []
+    if not diary_ids:
+        return {'diary_entry': {}, 'analysis': {}, 'notification': {}, 'queued': False}
+    diary_id = diary_ids[0]
 
-    patient_key = str(payload.get('patient_key') or '').strip()
-    timestamp = unix_ts(payload.get('timestamp'))
-    transcript_text = str(payload.get('record_text') or '').strip()
-    entry_id = stable_id('diary', f"{patient_key}|{timestamp}|{transcript_text}")
+    # Kuyruğa devret — mode='celery' ise immediately enqueue ve dön;
+    # mode='sync' ise pipeline gerçekten çalışır ve sonuçları döner.
+    pipeline_result = enqueue_diary_analysis(diary_id)
+    queued = bool(pipeline_result.get('queued'))
+
+    # DB'den taze oku — sync modda analiz/bildirim zaten yazıldı,
+    # celery modda henüz worker çalışmadıysa boş kalır (kabul edilebilir;
+    # caller `queued=True` bayrağına bakarak davranışını ayarlar).
     entry = (
         DiaryEntry.objects.select_related('patient', 'doctor')
         .prefetch_related(
@@ -56,14 +70,32 @@ def process_daily_record_backend(*, hekim_file: str, danisan_file: str, payload:
                 to_attr='prefetched_analysis_results',
             )
         )
-        .get(id=entry_id)
+        .get(id=diary_id)
     )
     analysis = entry.prefetched_analysis_results[0] if entry.prefetched_analysis_results else None
-    notification = Notification.objects.filter(id=stable_id('notif', entry.id + ('RISK_ALERT' if analysis and analysis.risk_level in {'HIGH', 'MEDIUM'} else 'SYSTEM_INFO'))).first()
+    notification_type = (
+        Notification.TYPE_RISK_ALERT
+        if analysis and analysis.risk_level in {AnalysisResult.RISK_HIGH, AnalysisResult.RISK_MEDIUM}
+        else Notification.TYPE_SYSTEM_INFO
+    )
+    # P0-5: stable_id formatı (entry|type|channel)'a değişti; eski id seed'i
+    # yerine FK + type + channel sorgusu ile in-app satırı çekiyoruz.
+    notification = (
+        Notification.objects
+        .filter(
+            diary_entry=entry,
+            type=notification_type,
+            channel=Notification.CHANNEL_IN_APP,
+        )
+        .order_by('-created_at')
+        .first()
+    )
     return {
         'diary_entry': serialize_diary_entry(entry),
         'analysis': serialize_analysis(analysis) if analysis else {},
         'notification': serialize_notification(notification) if notification else {},
+        'queued': queued,
+        'task_id': pipeline_result.get('task_id', ''),
     }
 
 
@@ -127,7 +159,13 @@ def list_doctor_notifications(
     *,
     doctor_username: str = '',
 ) -> List[Dict[str, Any]]:
-    rows = Notification.objects.select_related('doctor', 'patient').filter(read_at__isnull=True).order_by('-created_at')
+    # P0-5: dropdown yalnız in-app feed'i gösterir; EMAIL/WEB_PUSH dispatcher
+    # kayıtları gönderim katmanına aittir, UI'da gürültü yapmamalı.
+    rows = (
+        Notification.objects.select_related('doctor', 'patient')
+        .filter(read_at__isnull=True, channel=Notification.CHANNEL_IN_APP)
+        .order_by('-created_at')
+    )
     if doctor_username:
         rows = rows.filter(doctor__username=doctor_username)
     else:
@@ -158,7 +196,12 @@ def list_patient_notifications(
     *,
     patient_key: str = '',
 ) -> List[Dict[str, Any]]:
-    rows = Notification.objects.select_related('patient').filter(read_at__isnull=True).order_by('-created_at')
+    # P0-5: aynı şekilde danışan feed'i de yalnız in-app kanaldır.
+    rows = (
+        Notification.objects.select_related('patient')
+        .filter(read_at__isnull=True, channel=Notification.CHANNEL_IN_APP)
+        .order_by('-created_at')
+    )
     if patient_key:
         rows = rows.filter(patient__username=patient_key)
     else:
@@ -187,7 +230,9 @@ def list_patient_history(
     limit: int = 12,
     *,
     patient_key: str = '',
+    include_analysis: bool = True,
 ) -> List[Dict[str, Any]]:
+    # include_analysis=False, FR-6 gereği: analiz çıktıları danışana gösterilmez.
     diaries = DiaryEntry.objects.select_related('patient', 'doctor')
     if patient_key:
         diaries = diaries.filter(patient__username=patient_key)
@@ -206,22 +251,33 @@ def list_patient_history(
     )
     out = []
     for diary in diaries:
-        analysis = diary.prefetched_analysis_results[0] if diary.prefetched_analysis_results else None
-        out.append(
-            {
-                'created_at': unix_ts(diary.created_at),
-                'created_at_iso': ts_iso(diary.event_timestamp or unix_ts(diary.created_at)),
-                'record_text': diary.transcript_text,
-                'stress': diary.stress,
-                'mood': diary.mood,
-                'sleep': diary.sleep,
-                'risk_level': analysis.risk_level if analysis else 'LOW',
-                'risk_score': analysis.risk_score if analysis else 0,
-                'emotion_label': analysis.emotion_label if analysis else 'neutral',
-                'ai_sentiment_label': diary.ai_sentiment_label,
-                'ai_sentiment_confidence': diary.ai_sentiment_confidence,
-            }
-        )
+        audio_url = diary_audio_access_url(diary)
+        # Doktor ekranı FR-7 gereği audio + transcript + analiz görür;
+        # danışan ekranında ise yalnız kendi kayıt metadatası döner, analiz gizlenir.
+        row: Dict[str, Any] = {
+            'id': diary.id,
+            'created_at': unix_ts(diary.created_at),
+            'created_at_iso': ts_iso(diary.event_timestamp or unix_ts(diary.created_at)),
+            'status': diary.status,
+            'audio_uri': audio_url,
+            'audio_url': audio_url,
+            'record_text': diary.transcript_text,
+            'stress': diary.stress,
+            'mood': diary.mood,
+            'sleep': diary.sleep,
+        }
+        if include_analysis:
+            analysis = diary.prefetched_analysis_results[0] if diary.prefetched_analysis_results else None
+            row.update(
+                {
+                    'risk_level': analysis.risk_level if analysis else 'LOW',
+                    'risk_score': analysis.risk_score if analysis else 0,
+                    'emotion_label': analysis.emotion_label if analysis else 'neutral',
+                    'ai_sentiment_label': diary.ai_sentiment_label,
+                    'ai_sentiment_confidence': diary.ai_sentiment_confidence,
+                }
+            )
+        out.append(row)
     return out
 
 
