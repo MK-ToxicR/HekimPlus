@@ -43,7 +43,7 @@ Bu doküman jüri savunmasında "güvenlik nasıl ele alındı?" sorusuna yapıs
 
 ## 5. Audit log ve gözlemlenebilirlik
 
-- `ConsentRecord` her başarılı login + register'da iki satır üretir (KVKK + AÇIK_RIZA). Revocation flow şu an tamamlanmamış (madde 11 stub açık — gelecek sprint).
+- `ConsentRecord` her başarılı login + register'da iki satır üretir (KVKK + AÇIK_RIZA). Revocation: `revoke_consent` management command uygulandı (madde 11/g CLI yolu); self-service API + hard-delete cascade hâlâ bekliyor.
 - `django-auditlog` paketi requirements'ta — mutasyonların izlenmesi için (yapım aşamasında).
 - Sentry SDK entegre; `before_send` hook'unda transcript + full_name PII scrub'lanır ([settings.py](../clinicui/settings.py)).
 
@@ -54,7 +54,7 @@ Bu doküman jüri savunmasında "güvenlik nasıl ele alındı?" sorusuna yapıs
 | Session-scoped brute-force cookie temizleme ile reset edilebilir | IP-bazlı koruma yok | Prod hardening: Redis + django-ratelimit |
 | `_otp_hash` salting yok (SHA-256 unsalted, 6-haneli OTP) | session-store leak senaryosunda rainbow attack ile çözülebilir | HMAC(SECRET_KEY) ile salt; ayrı iş |
 | MIME header trust; content sniffing yok | uzantı + content_type header doğrulanır | `python-magic` ile içerik sniffing |
-| KVKK revocation flow stub değil | `ConsentRecord.revoked_at` alanı var, API/komut yok | Sprint 3 — madde 11 stub |
+| KVKK revocation flow | revocation command uygulandı (`revoke_consent`); self-service API + hard-delete cascade bekliyor | Sprint 3 — `POST /api/v1/me/consent/revoke/` + madde 7 silme zinciri |
 | Dev `SECRET_KEY` literal git history'de | `.env` üzerinden override edilebilir; demo zararsız | Prod'a geçişte rotate |
 | `select_for_update` SQLite'ta no-op | test'ler SQLite'ta çalışır | Defense öncesi Postgres run (manuel) |
 
@@ -65,4 +65,4 @@ Bu doküman jüri savunmasında "güvenlik nasıl ele alındı?" sorusuna yapıs
 - **"Neden hem JWT hem session?"** → Browser UI session-based (UX + CSRF middleware), JWT API client'ler için (Bearer header). RBAC kararı her iki yolda da DB'den okunur (token claim'i sadece bilgisel).
 - **"CSRF nasıl koruyorsun?"** → Django'nun CsrfViewMiddleware'i, sıfır `@csrf_exempt`, state-change → POST-only kuralı (doctor_approve GET açığı kapatıldı).
 - **"Brute force?"** → JWT 10/min throttle, session 5/60s lockout.
-- **"KVKK madde 11?"** → ConsentRecord yapısı hazır; revocation/export flow Sprint 3 (stub planlanmış).
+- **"KVKK madde 11?"** → ConsentRecord yapısı hazır; revocation **command'i uygulandı** (`revoke_consent`); self-service API + data-export flow Sprint 3 (stub planlanmış).

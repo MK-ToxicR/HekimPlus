@@ -268,6 +268,12 @@ DAILY_AUDIO_ALLOWED_CONTENT_TYPES = {
     if item.strip()
 }
 
+# Non-file payload guard (form/JSON metadata). Audio stays bounded by
+# DAILY_AUDIO_MAX_BYTES — file fields are excluded from this limit, so the
+# 20 MB audio upload path is unaffected.
+DATA_UPLOAD_MAX_MEMORY_SIZE = int(os.environ.get('DJANGO_DATA_UPLOAD_MAX_BYTES', str(2 * 1024 * 1024 + 512 * 1024)))   # 2.5 MB
+FILE_UPLOAD_MAX_MEMORY_SIZE = int(os.environ.get('DJANGO_FILE_UPLOAD_MAX_MEMORY_SIZE', str(2 * 1024 * 1024 + 512 * 1024)))  # 2.5 MB spool threshold
+
 
 # Async analysis pipeline. `sync` keeps local/demo setup dependency-light;
 # `celery` queues clinicui.tasks.run_analysis_pipeline through Redis.
@@ -297,6 +303,12 @@ CELERY_BEAT_SCHEDULE = {
     # etmez; sadece DB query + default_storage.delete().
     'purge-old-audio': {
         'task': 'clinicui.tasks.purge_old_audio_task',
+        'schedule': _AUDIO_PURGE_SCHEDULE,
+    },
+    # KVKK retention beat task — 90+ gün önceki in-app bildirimleri siler.
+    # Audio purge ile aynı günlük cron (03:00); ikisi de hafif DB query.
+    'purge-old-notifications': {
+        'task': 'clinicui.tasks.purge_old_notifications_task',
         'schedule': _AUDIO_PURGE_SCHEDULE,
     },
 }
@@ -447,6 +459,9 @@ DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'Hekim+ <no-reply@heki
 
 # --- Audit log retention (P1-6) -------------------------------------------
 AUDIO_RETENTION_DAYS = int(os.environ.get('AUDIO_RETENTION_DAYS', '180'))
+# In-app Notification retention (KVKK veri minimizasyonu) — eski bildirimler
+# `purge_old_notifications` daily beat task ile temizlenir.
+NOTIFICATION_RETENTION_DAYS = int(os.environ.get('NOTIFICATION_RETENTION_DAYS', '90'))
 
 
 # --- Sentry hata izleme (P1-7) --------------------------------------------

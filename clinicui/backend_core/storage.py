@@ -224,12 +224,6 @@ def load_state() -> Dict[str, Any]:
     return state
 
 
-def save_state(state: Dict[str, Any]) -> None:
-    logger.warning(
-        'save_state() is deprecated; ORM is the primary source of truth and backend_state.json remains legacy/import-only.'
-    )
-
-
 def _coalesce_str(current: str, incoming: Any, fallback: str = '') -> str:
     incoming_str = str(incoming or '').strip()
     if incoming_str:

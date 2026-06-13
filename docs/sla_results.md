@@ -21,7 +21,7 @@ Ham veri: [sla_results.json](sla_results.json) (gitignore'da — repoya commit e
 |---|---|---|---|
 | **M-4** STT+NLP pipeline tamam | <120 s | **cold 8.3 s / warm p95 7.0 s** | ✅ rahat içerideyiz |
 | **M-5** Doktor dashboard p95 | <3 s | **p95 73 ms** (max 90 ms) | ✅ ~40x marj |
-| **M-6** Kritik bildirim SENT | <60 s | **N/A** | ⚠️ FLEURS HIGH tetiklemiyor |
+| **M-6** Kritik bildirim SENT | <60 s | **doğruluk ✅ / latency manuel** | ✅ kriz→HIGH→RISK_ALERT→pano testle kanıtlı; canlı wall-clock ölçümü demo makinesinde alınır |
 
 ### M-4 detayları
 
@@ -38,11 +38,18 @@ Ham veri: [sla_results.json](sla_results.json) (gitignore'da — repoya commit e
 - p50 2 ms / p95 73 ms / max 90 ms
 - Bench verisi: 0 hasta atanmış doktor (boş `items[]`). Hasta sayısı arttıkça `select_related/prefetch` zaten devrede; gerçek demo verisinde re-bench yapılması planlı (P2 — opsiyonel).
 
-### M-6 — neden ölçülemedi
+### M-6 — doğruluk kanıtlandı, latency manuel rehearsal
 
-FLEURS TR örnekleri günlük konuşma içeriyor; `clinicui/services/risk/keyword.py` HIGH tetikleyici kelime listesi nötr içerikte etkin değil → her örnek `LOW` risk → bildirim `SYSTEM_INFO` tipinde, `RISK_ALERT` değil → M-6 SLA budget'ı uygulanmıyor (sadece in-app gönderiliyor).
+**Doğruluk (artık kapsanıyor):** [backend_data/tests/test_crisis_alert_pipeline.py](../backend_data/tests/test_crisis_alert_pipeline.py) kriz→HIGH→`RISK_ALERT`→doktor panosu yolunu deterministik olarak doğruluyor. Tek senkron `run_analysis_pipeline_now()` çağrısıyla; default `RISK_BACKEND=keyword` sayesinde hiçbir ML modeli yüklenmeden. Pozitif vaka HIGH + `risk_score=0.86` + IN_APP `RISK_ALERT` üretip `GET /api/notifications/` üzerinden panoda görünür; negatif kontrol (sakin transkript) `LOW` kalıp alarm üretmez. Yani M-6'nın **correctness** ayağı CI'da yeşil.
 
-**Re-bench koşulu:** Sprint 4 öncesinde manuel kayıt veya senaryolu Türkçe HIGH-risk audio (örn. "kendime zarar vermeyi düşünüyorum") + `RISK_BACKEND=ai` aktivasyonu sonrası tekrar koşulmalı. SMOKE_TEST_CHECKLIST'e bayraklı bir kalem olarak eklenmesi gerekir.
+**Eski boşluğun kök nedeni:** FLEURS TR örnekleri jenerik günlük konuşma içeriyor — kriz **içeriği** yok. Risk katmanı yalnız kriz içeriğinde tetiklenir (`clinicui/services/risk/keyword.py`, `HIGH_RISK_KEYWORDS`), dolayısıyla nötr ses → her örnek `LOW` → bildirim `SYSTEM_INFO`, `RISK_ALERT` değil → M-6 budget'ı hiç uygulanmadı. Sorun latency değil, **test verisinin içeriğiydi**.
+
+**Demo / bench konuşma script'i (gerçek-audio M-6 için zorunlu):** ölçülecek/sahnede söylenecek cümle `HIGH_RISK_KEYWORDS`'ten en az bir ifade içermeli. Doğrulanmış tetikleyiciler:
+- "kendime zarar vermeyi düşünüyorum"
+- "yaşamak istemiyorum"
+- "bu hayata son vereceğim"
+
+**Latency ayağı (manuel rehearsal — bu spike kapsamı dışı):** gerçek wall-clock <60 s ölçümü demo makinesinde gerçek whisper ister. Yukarıdaki ifadelerden birini içeren bir kayıt + `STT_BACKEND=faster-whisper` (gerekirse `RISK_BACKEND=ai`) ile manuel koşulur ve `data/bench_audio/manifest.json`'a 6. dosya olarak eklenir. Bu spike **correctness**'i kilitler, latency'yi değil — SMOKE_TEST_CHECKLIST'te bayraklı kalem olarak kalır.
 
 ## Warm-up doğrulaması (P1-8)
 

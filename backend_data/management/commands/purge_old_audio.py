@@ -83,10 +83,10 @@ class Command(BaseCommand):
             try:
                 if exists:
                     default_storage.delete(storage_path)
+                    purged += 1
                 else:
                     missing += 1
                 DiaryEntry.objects.filter(pk=entry.pk).update(audio_uri='')
-                purged += 1
             except Exception:
                 errors += 1
                 logger.exception(
