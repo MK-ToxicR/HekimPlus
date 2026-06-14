@@ -14,7 +14,7 @@ Bu metin bir hukuki danışmanlık değil; akademik proje kapsamında alınan ta
 | **Transcript metinleri** | Hesap silinene kadar | (politika gereği transcript korunur) | Hesap silme akışı (Sprint 3 stub) |
 | **AnalysisResult kayıtları** | Hesap silinene kadar | (politika gereği analiz çıktıları korunur) | Hesap silme akışı (Sprint 3 stub) |
 | **ConsentRecord (KVKK + Açık Rıza)** | Yasal denetim süresi boyunca (10 yıl önerisi, KVKK madde 16) | model `ConsentRecord.given_at` + `revoked_at` | Manuel arşivleme (henüz) |
-| **Notification (in-app)** | 90 gün | (henüz beat task ile temizlenmiyor — Sprint 3 backlog) | TBD |
+| **Notification (in-app)** | 90 gün | `NOTIFICATION_RETENTION_DAYS` env (default 90) | `purge_old_notifications_task` daily beat (03:00) |
 | **SMS OTP** | 180 saniye (geçerlilik süresi) + işlem sonu | session storage | Otomatik (session expiry / başarılı login) |
 | **Login audit (`failed_login_count`, `login_locked_until`)** | Session ömrü | session storage | Otomatik (session expiry / başarılı login) |
 
@@ -51,13 +51,14 @@ Bu metin bir hukuki danışmanlık değil; akademik proje kapsamında alınan ta
 
 ## Geri alma (revocation) ve silme akışı
 
-**Mevcut durum:** `ConsentRecord.revoked_at` alanı modelde mevcut (`backend_data/models.py:425`) ancak bu alanı set eden bir kod yolu yok. KVKK madde 11/g danışanın açık rızayı **geri alma hakkını** garanti eder; bu akış şu an stub.
+**Mevcut durum:** `ConsentRecord.revoked_at` alanı modelde mevcut (`backend_data/models.py:425`). KVKK madde 11/g danışanın açık rızayı **geri alma hakkını** garanti eder. Bu hakkın **management command girişi uygulandı**; self-service API ve geri alma sonrası veri silme cascade'i hâlâ stub.
 
-**Sprint 3 planı:** İki giriş noktası:
-1. Management command: `python manage.py revoke_consent --username=X --kind=KVKK`
-2. API endpoint: `POST /api/v1/me/consent/revoke/` — kullanıcı kendi rızasını UI üzerinden geri alabilir.
+İki giriş noktası planlandı:
+1. ✅ **Uygulandı** — Management command: `python manage.py revoke_consent --username=X [--kind=KVKK|OPEN_CONSENT] [--role=...] [--dry-run]`
+   (`backend_data/management/commands/revoke_consent.py`). Kullanıcının etkin (`revoked_at IS NULL`) onaylarını `@transaction.atomic` içinde `revoked_at = timezone.now()` ile geri alır; zaten geri alınmışları atlar (idempotent).
+2. ⏳ **Bekliyor (Sprint 3)** — API endpoint: `POST /api/v1/me/consent/revoke/` — kullanıcı kendi rızasını UI üzerinden geri alabilir.
 
-İki yol da `ConsentRecord.revoked_at = timezone.now()` set eder. Veri silme tetiği bu kayıtta zincirleme bir iş olarak henüz tanımlanmadı — KVKK madde 7'de "kişisel verilerin re'sen silinmesi" gerekliliği vardır; demo kapsamında bu adım stub olarak işaretlenmiştir.
+Veri silme tetiği bu kayıtta zincirleme bir iş olarak **henüz tanımlanmadı** — KVKK madde 7'de "kişisel verilerin re'sen silinmesi" gerekliliği vardır; geri alma şu an yalnızca onay kaydını damgalar, transcript/analysis/audio'yu silmez. Bu cascade demo kapsamında stub olarak işaretlenmiştir.
 
 ## Veri taşınabilirliği (madde 11/h)
 
@@ -81,13 +82,14 @@ Görev:
 
 ## Bilinen boşluklar
 
-| Boşluk | Sprint |
+| Boşluk | Durum |
 | --- | --- |
-| Consent revocation API/command | Sprint 3 |
-| Data export endpoint | Sprint 3 |
-| Notification 90-day cleanup beat | Sprint 3 backlog |
-| Hesap silme akışı (transcript + analysis + audio'yu birlikte siler) | Stub (Sprint 3+) |
-| ConsentRecord'un User'a FK ile bağlanması (denormalized `(user_role, user_key)` → user_id) | Sprint 3 backlog |
+| Consent revocation management command (`revoke_consent`) | ✅ **Uygulandı** — `backend_data/management/commands/revoke_consent.py` (madde 11/g CLI yolu) |
+| Consent revocation self-service API (`POST /api/v1/me/consent/revoke/`) | ⏳ Hâlâ bekliyor (Sprint 3) — UI'dan kullanıcının kendi rızasını geri alması |
+| Notification 90-day cleanup beat | ✅ **Uygulandı** — `purge_old_notifications_task` daily beat (03:00) |
+| Data export endpoint | ⏳ Hâlâ bekliyor (Sprint 3) |
+| Hesap silme akışı / revocation sonrası veri silme cascade (transcript + analysis + audio'yu birlikte siler, madde 7) | ⏳ Hâlâ bekliyor (Stub, Sprint 3+) |
+| ConsentRecord'un User'a FK ile bağlanması (denormalized `(user_role, user_key)` → user_id) | ⏳ Hâlâ bekliyor (Sprint 3 backlog) |
 
 ## İlgili dokümanlar
 

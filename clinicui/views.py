@@ -78,14 +78,18 @@ def _is_multipart(request: HttpRequest) -> bool:
     return (request.content_type or '').split(';', 1)[0].lower() == 'multipart/form-data'
 
 
+def _json_body(request) -> dict:
+    try:
+        return json.loads(request.body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):   # JSONDecodeError ⊂ ValueError
+        return {}
+
+
 def _daily_record_body(request: HttpRequest) -> Dict[str, Any]:
     # Aynı endpoint iki istemci tipini taşır: eski JSON akışı ve yeni audio multipart akışı.
     if _is_multipart(request):
         return request.POST.dict()
-    try:
-        return json.loads(request.body.decode("utf-8"))
-    except Exception:
-        return {}
+    return _json_body(request)
 
 
 def _validate_audio_upload(upload) -> None:
@@ -105,6 +109,12 @@ def _validate_audio_upload(upload) -> None:
     allowed_content_types = getattr(settings, 'DAILY_AUDIO_ALLOWED_CONTENT_TYPES', set())
     content_type = (getattr(upload, 'content_type', '') or '').lower()
     if content_type and allowed_content_types and content_type not in allowed_content_types:
+        raise ValueError('audio_type_not_allowed')
+
+    # Neither a recognised extension nor a content-type → unidentifiable; reject.
+    # Real uploads send "daily-record.webm" + audio/webm (templates/patient/record.html),
+    # so legitimate audio is unaffected.
+    if not suffix and not content_type:
         raise ValueError('audio_type_not_allowed')
 
 
@@ -1156,10 +1166,7 @@ def api_mental_health_chat(request: HttpRequest) -> JsonResponse:
         return JsonResponse({"ok": False, "error": "auth"}, status=401)
     if request.session.get("role") not in ("patient", "doctor"):
         return JsonResponse({"ok": False, "error": "forbidden"}, status=403)
-    try:
-        body = json.loads(request.body.decode("utf-8"))
-    except Exception:
-        body = {}
+    body = _json_body(request)
     message = (body.get("message") or "").strip()
     if not message:
         return JsonResponse({"ok": False, "error": "empty_message"}, status=400)
@@ -1201,10 +1208,7 @@ def set_theme(request: HttpRequest) -> JsonResponse:
         Audio access fix'iyle aynı sınıf bug — aynı şekilde çözülür.
         Username post-login her zaman session'da set'tir; gerekli tek anahtar o.
     """
-    try:
-        body = json.loads(request.body.decode("utf-8"))
-    except Exception:
-        body = {}
+    body = _json_body(request)
     theme = body.get("theme")
     # Demo theme pack (UI showcase). Keep ids stable because they're used in CSS + templates.
     allowed = {
@@ -1371,11 +1375,30 @@ def transcribe_audio_view(request: HttpRequest) -> JsonResponse:
             'Transcribe produced empty transcript: patient_key=%s audio_uri=%s provider=%s latency_ms=%s',
             patient_key, audio_uri, stt_result.provider, stt_result.latency_ms,
         )
+    # stt_status — STT yolunun istemciye AÇIK (explicit) sağlık göstergesi.
+    # "ok": True korunur (bu bir HTTP başarısı; istemci stt_status'a göre dallanır).
+    # Üç durum:
+    #   "ok"       — text dolu VE provider fallback/error suffix'i taşımıyor.
+    #   "degraded" — provider "+..._fallback" işaretli (whisper.py: mock_fallback /
+    #                error_fallback → gerçek STT düştü; text boş ya da mock olabilir);
+    #                istemci kullanıcıya transkripti gözden geçir/düzenle dedirtmeli.
+    #   "empty"    — gerçek backend çalıştı ama text boş (konuşma yok); istemci
+    #                yeniden dene / manuel giriş istemeli.
+    # degraded, empty'den önceliklidir: fallback işareti varsa text boş olsa dahi
+    # "degraded" döneriz — bu bir STT arızasıdır, sessiz "konuşma yok" değil.
+    provider = stt_result.provider or ""
+    if "+" in provider and provider.rsplit("+", 1)[-1].endswith("_fallback"):
+        stt_status = "degraded"
+    elif not stt_result.text:
+        stt_status = "empty"
+    else:
+        stt_status = "ok"
     return JsonResponse({
         "ok": True,
         "transcript": stt_result.text or "",
         "provider": stt_result.provider,
         "latency_ms": stt_result.latency_ms,
+        "stt_status": stt_status,
     })
 
 
@@ -1473,10 +1496,7 @@ def api_backend_diary_audio(request: HttpRequest, diary_id: str) -> FileResponse
 def api_backend_log_ai_chat(request: HttpRequest) -> JsonResponse:
     if request.session.get("auth_ok") is not True or request.session.get("role") != "patient":
         return JsonResponse({"ok": False, "error": "unauthorized"}, status=403)
-    try:
-        body = json.loads(request.body.decode("utf-8"))
-    except Exception:
-        body = {}
+    body = _json_body(request)
     try:
         row = record_ai_chat(
             hekim_file=str(HEKIM_FILE),
@@ -1547,10 +1567,7 @@ def api_notifications(request: HttpRequest) -> JsonResponse:
 def api_notifications_mark_read(request: HttpRequest) -> JsonResponse:
     if request.session.get("auth_ok") is not True:
         return JsonResponse({"ok": False, "error": "unauthorized"}, status=403)
-    try:
-        body = json.loads(request.body.decode("utf-8"))
-    except Exception:
-        body = {}
+    body = _json_body(request)
     notif_id = str(body.get("id") or "").strip()
     if not notif_id:
         return JsonResponse({"ok": False, "error": "missing_id"}, status=400)

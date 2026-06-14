@@ -396,7 +396,8 @@ class ConsentRecord(TimestampedModel):
     """KVKK aydınlatma + Açık Rıza onaylarının denetlenebilir izi (NFR-2, NFR-7).
 
     Her başarılı login/register'da iki satır oluşur (KVKK + AÇIK_RIZA).
-    revoked_at NULL olmayan satırlar etkin (yürürlükteki) onay sayılır.
+    revoked_at NULL olan satırlar etkin (yürürlükteki) onay sayılır; revoked_at
+    set edildiğinde onay geri alınmış (revoked) demektir.
     """
 
     KIND_KVKK = 'KVKK'

@@ -43,6 +43,19 @@ def purge_old_audio_task():
 
 
 @shared_task
+def purge_old_notifications_task():
+    """KVKK retention beat task wrapper — eski in-app bildirimleri temizler.
+
+    Management command (`purge_old_notifications`) gerçek mantığı barındırır;
+    bu wrapper sadece beat'in import edebileceği Celery entry-point'i. CLI
+    olarak `--dry-run` ile manuel denenebilir, test edilebilir.
+    """
+    from django.core.management import call_command
+    call_command('purge_old_notifications')
+    return {'ok': True}
+
+
+@shared_task
 def send_missed_record_reminders():
     """FR-10 — Aktif PatientSchedule'ları tarayıp eksik kayıt için bildirim üretir.
 
