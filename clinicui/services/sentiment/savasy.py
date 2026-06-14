@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import threading
-from typing import Any, Optional
+from pathlib import Path
+from typing import Any, List, Optional
 
 from django.conf import settings
 
@@ -14,12 +15,16 @@ DEFAULT_MIN_TEXT_CHARS = 6
 _lock = threading.Lock()
 _pipeline: Any = None
 _pipeline_error: Optional[str] = None
+_loaded_model_id: Optional[str] = None
 
 
 def _pick_best_score(raw: Any) -> tuple[str, float]:
     payload = raw
-    if isinstance(payload, list) and payload:
+    if isinstance(payload, list) and payload and isinstance(payload[0], list):
         payload = payload[0]
+    if isinstance(payload, list) and payload and isinstance(payload[0], dict):
+        best = max(payload, key=lambda x: float(x.get("score", 0.0)))
+        return str(best.get("label", "")), float(best.get("score", 0.0))
     if isinstance(payload, dict):
         return str(payload.get("label", "")), float(payload.get("score", 0.0))
     if isinstance(payload, list) and payload and isinstance(payload[0], dict):
@@ -30,29 +35,60 @@ def _pick_best_score(raw: Any) -> tuple[str, float]:
 
 def _label_polarity(label: str) -> SentimentLabel | None:
     value = (label or "").strip().lower()
-    if value in {"label_1", "1", "positive", "pozitif", "pos"}:
+    if value in {"label_2", "2", "positive", "pozitif", "pos"}:
         return "pozitif"
     if value in {"label_0", "0", "negative", "negatif", "neg"}:
         return "negatif"
+    if value in {"label_1", "1", "neutral", "notr", "nötr", "nor", "neut"}:
+        return "nötr"
     return None
 
 
 def _normalize_label(label: str, score: float, text: str, neutral_threshold: float) -> SentimentLabel:
-    polarity = _label_polarity(label)
     if len((text or "").strip()) < DEFAULT_MIN_TEXT_CHARS:
         return "nötr"
+    polarity = _label_polarity(label)
     if polarity is None:
-        # Unknown label space: do not force a wrong polarity.
         return "nötr"
-    if score < neutral_threshold:
+    if polarity == "nötr":
         return "nötr"
-    return polarity
+    if score >= neutral_threshold:
+        return polarity
+    return "nötr"
+
+
+def _local_model_has_weights(model_id: str) -> bool:
+    path = Path(model_id)
+    if not path.is_dir():
+        return True  # HF hub id — denenecek
+    names = {p.name for p in path.iterdir() if p.is_file()}
+    return bool(
+        names.intersection(
+            {
+                "model.safetensors",
+                "pytorch_model.bin",
+                "model.safetensors.index.json",
+            }
+        )
+    )
+
+
+def _pipeline_candidates(primary: str) -> List[str]:
+    out: List[str] = []
+    for mid in (primary, DEFAULT_SAVASY_MODEL):
+        mid = (mid or "").strip()
+        if not mid or mid in out:
+            continue
+        if Path(mid).is_dir() and not _local_model_has_weights(mid):
+            continue
+        out.append(mid)
+    return out or [DEFAULT_SAVASY_MODEL]
 
 
 class SavasySentimentAnalyzer:
     """
-    HF `savasy/bert-base-turkish-sentiment-cased` sarmalayıcısı.
-    Model ikili etiket döndürür; uygulama şemasına uygun şekilde nötr eşiği uygulanır.
+    HF sentiment pipeline sarmalayıcısı.
+    Önce SAVASY_MODEL_ID (yerel fine-tune), ağırlık yoksa HF varsayılan modeli dener.
     """
 
     provider = "savasy"
@@ -60,7 +96,7 @@ class SavasySentimentAnalyzer:
     neutral_threshold = float(getattr(settings, "SAVASY_NEUTRAL_THRESHOLD", DEFAULT_NEUTRAL_THRESHOLD))
 
     def _get_pipeline(self):
-        global _pipeline, _pipeline_error
+        global _pipeline, _pipeline_error, _loaded_model_id
         if _pipeline is not None:
             return _pipeline
         with _lock:
@@ -71,16 +107,21 @@ class SavasySentimentAnalyzer:
             except Exception as e:  # pragma: no cover
                 _pipeline_error = f"transformers import: {e}"
                 return None
-            try:
-                _pipeline = pipeline(
-                    "sentiment-analysis",
-                    model=self.model_id,
-                    tokenizer=self.model_id,
-                )
-            except Exception as e:  # pragma: no cover
-                _pipeline_error = f"pipeline init: {e}"
-                return None
-        return _pipeline
+            errors: List[str] = []
+            for candidate in _pipeline_candidates(self.model_id):
+                try:
+                    _pipeline = pipeline(
+                        "sentiment-analysis",
+                        model=candidate,
+                        tokenizer=candidate,
+                    )
+                    _loaded_model_id = candidate
+                    _pipeline_error = None
+                    return _pipeline
+                except Exception as e:  # pragma: no cover
+                    errors.append(f"{candidate}: {e}")
+            _pipeline_error = "; ".join(errors)[:240] if errors else "pipeline unavailable"
+            return None
 
     def analyze(self, text: str) -> SentimentResult:
         pipe = self._get_pipeline()
@@ -106,10 +147,11 @@ class SavasySentimentAnalyzer:
             raw_label, score = _pick_best_score(out)
 
         label = _normalize_label(raw_label, score, text, self.neutral_threshold)
+        effective_model = _loaded_model_id or self.model_id
         return SentimentResult(
             label=label,
             confidence=round(min(1.0, max(0.0, score)), 4),
             raw_label=raw_label,
             provider=self.provider,
-            model_id=self.model_id,
+            model_id=effective_model,
         )

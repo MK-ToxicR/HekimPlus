@@ -10,12 +10,15 @@ _NEG = (
     "üzgün", "uzgun", "kötü", "kotu", "kötüyüm", "kotuyum", "kaygı", "kaygi", "kaygılı", "kaygili", "endişe", "endise", "panik",
     "depres", "yorgun", "çaresiz", "caresiz", "umutsuz", "korku", "stres", "burnout", "tükenmiş", "tukenmis",
     "ağlıyorum", "agliyorum", "ağlamak", "aglamak", "uyuyamıyorum", "uyuyamiyorum", "uykusuz", "öfke", "ofke", "sinir",
-    "yalnızım", "yalnizim", "bunaldım", "bunaldim", "bitkinim", "isteksizim"
+    "yalnızım", "yalnizim", "bunaldım", "bunaldim", "bitkinim", "isteksizim",
+    "sıkkın", "sikkin", "sıkıldım", "sikildim", "canım sıkkın", "canim sikkin", "moralsiz", "bunalım", "bunalim",
+    "mutsuz", "mutsuzum", "hüzünlü", "huzunlu", "huzunluyum", "keyifsiz", "keyifsizim", "bıkkın", "bikkin",
 )
 _POS = (
     "iyi", "iyiyim", "mutlu", "mutluyum", "güzel", "guzel", "harika", "harikayım", "harikayim", "teşekkür", "tesekkur",
     "minnettar", "rahat", "huzurlu", "huzurluyum", "umutlu", "güçlü", "guclu", "başardım", "basardim", "keyifliyim",
-    "iyi uyudum", "çok mutluyum", "cok mutluyum", "harika hissediyorum", "süperim", "superim"
+    "iyi uyudum", "çok mutluyum", "cok mutluyum", "harika hissediyorum", "süperim", "superim",
+    "güzeldi", "guzeldi", "yürüyüş", "yuruyus", "yürüdüm", "yurudum", "keyifli", "neşeliyim", "neseliyim",
 )
 _NEU = (
     "normal", "normalim", "normalin", "standart", "standartım", "standartim", "idare eder", "orta", "fena değil", "fena degil"
@@ -45,7 +48,12 @@ def _contains_keyword(text: str, kw: str) -> bool:
     k = _normalize(kw)
     if ' ' in k:
         return k in t
-    return re.search(rf'(?<!\w){re.escape(k)}(?!\w)', t) is not None
+    if re.search(rf'(?<!\w){re.escape(k)}(?!\w)', t):
+        return True
+    # Türkçe ekler: güzel → güzeldi, sıkıl → sıkkın
+    if len(k) >= 4 and k in t:
+        return True
+    return False
 
 
 def _classify_phrase(text: str) -> Tuple[str, float] | None:
@@ -62,7 +70,8 @@ def _classify_phrase(text: str) -> Tuple[str, float] | None:
     explicit_negative = (
         "kotuyum", "kötüyüm", "cok kotuyum", "çok kötüyüm", "berbatim", "berbatım",
         "hicbir sey yapmak istemiyorum", "hiçbir şey yapmak istemiyorum", "hicbir sey istemiyorum", "hiçbir şey istemiyorum",
-        "yasamak istemiyorum", "yaşamak istemiyorum", "çok yorgunum", "cok yorgunum", "bitkinim", "bunaldim", "bunaldım"
+        "yasamak istemiyorum", "yaşamak istemiyorum", "çok yorgunum", "cok yorgunum", "bitkinim", "bunaldim", "bunaldım",
+        "canim sikkin", "canım sıkkın", "cok sikkin", "çok sıkkın", "mutsuzum",
     )
     if any(p in t for p in explicit_negative):
         return ("negatif", 0.88)
@@ -74,7 +83,8 @@ def _classify_phrase(text: str) -> Tuple[str, float] | None:
         return ("negatif", 0.85)
 
     explicit_positive = (
-        "cok mutluyum", "çok mutluyum", "harika", "harikayim", "harikayım", "keyifliyim", "mutluyum", "huzurluyum", "iyi uyudum", "superim", "süperim"
+        "cok mutluyum", "çok mutluyum", "harika", "harikayim", "harikayım", "keyifliyim", "mutluyum", "huzurluyum",
+        "iyi uyudum", "superim", "süperim", "guzeldi", "güzeldi", "hava guzel", "hava güzel", "yuruyus yaptim", "yürüyüş yaptım",
     )
     if any(p in t for p in explicit_positive):
         return ("pozitif", 0.9)
