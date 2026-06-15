@@ -1,0 +1,16 @@
+Django==5.2.9
+argon2-cffi==23.1.0
+celery==5.4.0
+# WSGI server (docker demo stack) + static file serving via WhiteNoise.
+gunicorn==23.0.0
+whitenoise==6.8.2
+djangorestframework==3.15.2
+djangorestframework-simplejwt==5.3.1
+psycopg[binary]==3.3.3
+redis==5.2.1
+# Error monitoring. Empty SENTRY_DSN keeps initialization as a no-op.
+sentry-sdk[django,celery]>=2.0,<3.0
+# Audit log for KVKK mutation trail.
+django-auditlog>=2.3,<4.0
+# IP-based rate limiting for function-based auth/upload views.
+django-ratelimit>=4.1,<5.0

@@ -537,6 +537,55 @@ def record_user_consent(
     return out
 
 
+def revoke_user_consent(
+    *,
+    user_key: str,
+    user_role: str | None = None,
+    kind: str | None = None,
+) -> Dict[str, int]:
+    """KVKK madde 11/g — açık rızanın geri alınması (revocation) çekirdeği.
+
+    Etkin (revoked_at IS NULL) `ConsentRecord` satırlarını bulup
+    `revoked_at = timezone.now()` ile damgalar. Audit izi için satır asla
+    SİLİNMEZ; yalnız `revoked_at` set edilir. Zaten geri alınmış satırlar
+    baştan filtre dışında olduğu için idempotenttir — ikinci çağrı revoked=0
+    döner.
+
+    Hem CLI komutu (`revoke_consent`) hem self-service API
+    (`ConsentRevokeAPIView`) bu tek fonksiyonu çağırır (DRY geri-alma yolu).
+
+    Args:
+        user_key: Onayı geri alınacak kullanıcının user_key (== username).
+        user_role: Verilirse yalnız bu role ait satırları filtreler.
+        kind: Verilirse yalnız bu onay türünü (KVKK / OPEN_CONSENT) geri alır.
+
+    Returns:
+        {'revoked': <geri alınan satır sayısı>}.
+    """
+    active = ConsentRecord.objects.filter(user_key=user_key, revoked_at__isnull=True)
+    if user_role:
+        active = active.filter(user_role=user_role)
+    if kind:
+        active = active.filter(kind=kind)
+
+    now = timezone.now()
+    revoked = 0
+    with transaction.atomic():
+        for row in active.select_for_update().iterator(chunk_size=100):
+            row.revoked_at = now
+            row.save(update_fields=['revoked_at', 'updated_at'])
+            revoked += 1
+
+    logger.info(
+        'Consent revoked: key=%s role=%s kind=%s revoked=%d',
+        user_key,
+        user_role or 'ALL',
+        kind or 'ALL',
+        revoked,
+    )
+    return {'revoked': revoked}
+
+
 @transaction.atomic
 def approve_patient_account(
     *,
@@ -652,11 +701,22 @@ def _notification_shape_for_analysis(
 
 def _intensity_from_analysis(analysis: Dict[str, Any]) -> str:
     # Backend sözleşmesi intensity ister; mevcut risk çıktısından deterministik türetiyoruz.
+    # Sembolik risk_level otoriter: varsa intensity onunla birebir hizalanır; böylece
+    # HIGH/MED/LOW asla çelişmez (örn. keyword MEDIUM bandı 0.82'ye çıkar — düz bir
+    # 0.7 eşiği onu yanlışlıkla HIGH'a iterdi). risk_score 0–1 uzayında (bkz.
+    # docs/risk_analyzer_contract.md §4.1); sayısal eşik yalnız bilinen bir etiket
+    # gelmediğinde devreye giren yedek yoldur.
     risk_level = str(analysis.get('risk_level') or '').upper()
-    score = float(analysis.get('risk_score') or 0)
-    if risk_level == AnalysisResult.RISK_HIGH or score >= 70:
+    if risk_level == AnalysisResult.RISK_HIGH:
         return AnalysisResult.INTENSITY_HIGH
-    if risk_level == AnalysisResult.RISK_MEDIUM or score >= 40:
+    if risk_level == AnalysisResult.RISK_MEDIUM:
+        return AnalysisResult.INTENSITY_MEDIUM
+    if risk_level == AnalysisResult.RISK_LOW:
+        return AnalysisResult.INTENSITY_LOW
+    score = float(analysis.get('risk_score') or 0)
+    if score >= 0.7:
+        return AnalysisResult.INTENSITY_HIGH
+    if score >= 0.4:
         return AnalysisResult.INTENSITY_MEDIUM
     return AnalysisResult.INTENSITY_LOW
 
@@ -687,6 +747,11 @@ def run_analysis_for_entry(
         retry'da kanal başına bir satır kalır, çoğalmaz.
     """
     started_at = time.monotonic()
+    stt_status = 'skipped'
+    stt_provider = ''
+    stt_model_id = ''
+    stt_latency_ms = 0
+    stt_duration_s = 0.0
     if entry.status == DiaryEntry.STATUS_PENDING:
         _transition_entry_status(entry, DiaryEntry.STATUS_PROCESSING)
 
@@ -695,20 +760,26 @@ def run_analysis_for_entry(
         # Lazy import: testler/seed STT modülünü gerçekten gerekene kadar
         # yüklemez; whisper paketi yokken bile pipeline çalışır.
         if not entry.transcript_text and entry.audio_uri:
-            from clinicui.services.stt import get_stt_backend
+            from clinicui.services.stt import get_stt_backend, stt_status_from_result
             stt_result = get_stt_backend().transcribe(entry.audio_uri)
+            stt_status = stt_status_from_result(stt_result)
+            stt_provider = stt_result.provider
+            stt_model_id = stt_result.model_id
+            stt_latency_ms = stt_result.latency_ms
+            stt_duration_s = stt_result.duration_s
             # STT denendi → sonucu (boş olsa bile) yaz. "Hiç denenmedi" ile
             # "denendi ama boş döndü/hata oldu" arasındaki farkı updated_at +
-            # log seviyesi koruyor. provider stt_result üzerinden (faster-whisper /
-            # +mock_fallback / +error_fallback) gözlenebilir.
+            # log seviyesi ve dönüş metadata'sı koruyor. provider/stt_status
+            # stt_result üzerinden (faster-whisper / mock / fallback) gözlenebilir.
             # update_fields: auto_now olan updated_at'ı da explicit yazıyoruz.
             entry.transcript_text = stt_result.text
             entry.save(update_fields=['transcript_text', 'updated_at'])
             if stt_result.text:
                 logger.info(
-                    'STT done: diary_id=%s provider=%s latency_ms=%s text_len=%s',
+                    'STT done: diary_id=%s provider=%s status=%s latency_ms=%s text_len=%s',
                     entry.id,
                     stt_result.provider,
+                    stt_status,
                     stt_result.latency_ms,
                     len(stt_result.text),
                 )
@@ -717,10 +788,11 @@ def run_analysis_for_entry(
                 # provider sonekinden (+error_fallback / +mock_fallback) hata tipi
                 # ayrıştırılabilir; stacktrace zaten whisper.py'de log.exception ile yazıldı.
                 logger.warning(
-                    'STT produced empty transcript: diary_id=%s audio_uri=%s provider=%s latency_ms=%s',
+                    'STT produced empty transcript: diary_id=%s audio_uri=%s provider=%s status=%s latency_ms=%s',
                     entry.id,
                     entry.audio_uri,
                     stt_result.provider,
+                    stt_status,
                     stt_result.latency_ms,
                 )
 
@@ -824,6 +896,11 @@ def run_analysis_for_entry(
             'analysis_created': analysis_is_created,
             'notification_created': notification_created_count,
             'latency_ms': latency_ms,
+            'stt_status': stt_status,
+            'stt_provider': stt_provider,
+            'stt_model_id': stt_model_id,
+            'stt_latency_ms': stt_latency_ms,
+            'stt_duration_s': stt_duration_s,
         }
     except Exception:
         if entry.status in {DiaryEntry.STATUS_PENDING, DiaryEntry.STATUS_PROCESSING}:

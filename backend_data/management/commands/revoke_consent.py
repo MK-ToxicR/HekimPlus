@@ -3,10 +3,9 @@ from __future__ import annotations
 import logging
 
 from django.core.management.base import BaseCommand
-from django.db import transaction
-from django.utils import timezone
 
 from backend_data.models import ConsentRecord
+from clinicui.backend_core.storage import revoke_user_consent
 
 logger = logging.getLogger('clinicui.revoke_consent')
 
@@ -81,12 +80,13 @@ class Command(BaseCommand):
                     f"given_at={row.given_at.isoformat()}"
                 )
         else:
-            with transaction.atomic():
-                for row in active.select_for_update().iterator(chunk_size=100):
-                    matched += 1
-                    row.revoked_at = timezone.now()
-                    row.save(update_fields=['revoked_at', 'updated_at'])
-                    revoked += 1
+            # Gerçek geri-alma yolu paylaşılan çekirdeğe delege edilir (DRY);
+            # self-service API endpoint'i de aynı fonksiyonu çağırır. Etkin
+            # satırların tümü geri alındığı için matched == revoked.
+            revoked = revoke_user_consent(
+                user_key=username, user_role=role, kind=kind
+            )['revoked']
+            matched = revoked
 
         # Zaten geri alınmış (skipped) satırlar = kullanıcının toplam onayları - eşleşen etkinler.
         total = ConsentRecord.objects.filter(user_key=username)

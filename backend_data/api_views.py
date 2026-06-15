@@ -4,14 +4,17 @@ from django.db import transaction
 from django.db.models import Prefetch
 from rest_framework import status
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
 from backend_data.models import AnalysisResult, DiaryEntry, Doctor, Patient, PatientSchedule, User
 from backend_data.permissions import IsDoctorUser
 from backend_data.serializers import (
+    ConsentRevokeSerializer,
     DiaryEntryDoctorSerializer,
     DiaryEntryPatientSerializer,
     DoctorProfileSerializer,
@@ -22,6 +25,7 @@ from backend_data.serializers import (
     UserSerializer,
 )
 from backend_data.utils import stable_id
+from clinicui.backend_core.storage import revoke_user_consent
 
 
 def _doctor_for_user(user: User) -> Doctor | None:
@@ -203,3 +207,74 @@ class PatientHistoryAPIView(APIView):
             .order_by('-event_timestamp', '-created_at')[:12]
         )
         return Response({'patient': PatientProfileSerializer(patient).data, 'items': serializer_class(diaries, many=True).data})
+
+
+class ConsentRevokeAPIView(APIView):
+    """KVKK madde 11/g — açık rızanın self-service geri alınması (revocation).
+
+    Madde 11/g, ilgili kişiye "kişisel verilerin işlenmesini gerektiren
+    sebeplerin ortadan kalkması hâlinde" rızasını geri çekme hakkı tanır. Bu
+    endpoint o hakkın CLI dışındaki (yalnız `revoke_consent` komutu vardı)
+    runtime karşılığıdır: kullanıcı kendi etkin onaylarını tek POST ile geri
+    alabilir.
+
+    Yetki: yalnız `IsAuthenticated`. Hem doktor hem danışan KENDİ onayını geri
+    alabilir — role kısıtı YOK. Kimlik (user_key/role) yalnız `request.user`'dan
+    türetilir; gövdeden ASLA okunmaz (IDOR koruması — bir kullanıcı başkasının
+    onayını geri alamaz).
+
+    Geri alma audit-koruyucudur: satır silinmez, yalnız `revoked_at` damgalanır.
+    İdempotenttir: zaten geri alınmış onaylar için tekrar POST 0 sayısıyla yine
+    200 döner (no-op bir başarıdır).
+    """
+
+    permission_classes = [IsAuthenticated]
+    # P-2.2: onay-yazımı (geri alma) mutasyon spam'ını sınırla.
+    throttle_scope = 'consent_write'
+
+    def post(self, request):
+        serializer = ConsentRevokeSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        kind = serializer.validated_data.get('kind')
+
+        # Kimlik yalnız request.user'dan; gövdedeki hiçbir alan kullanıcıyı
+        # seçemez (IDOR önlemi).
+        result = revoke_user_consent(
+            user_key=request.user.username,
+            user_role=request.user.role,
+            kind=kind or None,
+        )
+        return Response({'revoked': result['revoked'], 'kind': kind or 'ALL'})
+
+
+class LogoutAPIView(APIView):
+    """JWT logout — refresh token'ı blacklist'e atar.
+
+    JWT stateless'tır: sunucu tarafında oturum yoktur, dolayısıyla "logout"
+    erişim token'ını anında öldüremez (kısa ömürlü, doğal olarak expire olur).
+    Anlamlı logout = refresh token'ı blacklist'e koymak; böylece istemci o
+    refresh ile yeni access üretemez.
+
+    Logout ARTIK canlı access token gerektirmez (AllowAny): revokasyonun
+    kimliği refresh token'ın kendisidir — onu bilmek = onu iptal etme yetkisi.
+    30 dk'lık access süresi dolmuşsa bile kullanıcı refresh'ini geçersiz
+    kılabilmeli (IsAuthenticated olsaydı 401 alır, blacklist hiç çalışmazdı).
+    AllowAny güvenli: bir saldırgan başkasının refresh'ini ancak o token'ı ele
+    geçirmişse blacklist'leyebilir — ki o durumda token zaten sızmış demektir,
+    blacklist'lemek mağdurun lehinedir.
+    """
+
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        # Kimlik gövdedeki başka alandan değil, refresh token'ın kendisinden
+        # gelir; o yüzden yalnız 'refresh'i okuyup doğruluyoruz.
+        raw = request.data.get('refresh')
+        if not raw:
+            return Response({'detail': 'Refresh token is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            RefreshToken(raw).blacklist()
+        except TokenError:
+            # Geçersiz/expired/zaten-blacklist'li refresh: 400, gövde bozuk.
+            return Response({'detail': 'Invalid or expired refresh token.'}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(status=status.HTTP_205_RESET_CONTENT)

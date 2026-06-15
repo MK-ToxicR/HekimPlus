@@ -61,12 +61,21 @@ class Command(BaseCommand):
     def handle(self, *_args, **options):
         pre = _count_snapshot()
 
-        summary = seed_demo_sources(
-            hekim_file=options.get('hekim_file'),
-            danisan_file=options.get('danisan_file'),
-            daily_records_file=options.get('daily_records_file'),
-            only_if_empty=bool(options.get('only_if_empty')),
-        )
+        # PII fixture dosyaları (Hekim.txt/Danisan.txt/daily_records.json) silindi;
+        # varsayılan kaynak artık kod içi self-contained demo veri kümesi
+        # (backend_data/demo_seed.py). Bir --*-file argümanı açıkça verilirse eski
+        # dosya tabanlı yol korunur (özel veri / geriye dönük uyumluluk).
+        file_args = (options.get('hekim_file'), options.get('danisan_file'), options.get('daily_records_file'))
+        if any(file_args):
+            summary = seed_demo_sources(
+                hekim_file=options.get('hekim_file'),
+                danisan_file=options.get('danisan_file'),
+                daily_records_file=options.get('daily_records_file'),
+                only_if_empty=bool(options.get('only_if_empty')),
+            )
+        else:
+            from backend_data.demo_seed import seed_demo_dataset
+            summary = seed_demo_dataset(only_if_empty=bool(options.get('only_if_empty')))
 
         post = _count_snapshot()
 

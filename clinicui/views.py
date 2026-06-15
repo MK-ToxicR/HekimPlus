@@ -8,6 +8,7 @@ import os
 import random
 import re
 import time
+from functools import wraps
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -18,6 +19,7 @@ from django.shortcuts import redirect, render
 from django.utils import timezone
 from django.utils.text import get_valid_filename
 from django.views.decorators.http import require_http_methods
+from django_ratelimit.decorators import ratelimit
 
 from clinicui.services.mental_health import process_user_message
 from backend_data.models import DiaryEntry, Notification, Patient, Doctor
@@ -68,6 +70,50 @@ def _client_ip(request: HttpRequest) -> str:
     if xff:
         return xff.split(',')[0].strip()
     return (request.META.get('REMOTE_ADDR') or '').strip()
+
+
+def _ratelimited_response() -> JsonResponse:
+    """IP rate-limit aşıldığında dönen standart 429 (Retry-After ile)."""
+    resp = JsonResponse(
+        {
+            'ok': False,
+            'error': 'Çok fazla istek gönderildi. Lütfen kısa bir süre sonra tekrar deneyin.',
+        },
+        status=429,
+    )
+    resp['Retry-After'] = '60'
+    return resp
+
+
+def ip_ratelimit(rate_key: str):
+    """IP-bazlı rate-limit dekoratörü; aşılırsa JSON 429 döner.
+
+    `block=False` ile çalışır: django-ratelimit yalnız `request.limited` bayrağını
+    set eder, biz de 429 yanıtını kendimiz üretiriz (middleware/exception'a bağlı
+    değil). Hız değeri çağrı anında `settings.RATELIMIT_RATES[rate_key]`'ten
+    okunur → env ile ayarlanabilir, testte override edilebilir. `key='ip'`
+    REMOTE_ADDR kullanır (uygulama katmanında spoof edilemez); ters proxy
+    arkasında gerçek IP için proxy'nin REMOTE_ADDR'ı doğru set etmesi gerekir.
+    `RATELIMIT_ENABLE=False` iken django-ratelimit no-op'tur.
+    """
+    def _rate(group, request) -> str:
+        rates = getattr(settings, 'RATELIMIT_RATES', {})
+        return rates.get(rate_key, '10/m')
+
+    def decorator(view_func):
+        @wraps(view_func)
+        def _inner(request, *args, **kwargs):
+            if getattr(request, 'limited', False):
+                logger.warning(
+                    'rate-limit hit: view=%s ip=%s bucket=%s',
+                    view_func.__name__, _client_ip(request), rate_key,
+                )
+                return _ratelimited_response()
+            return view_func(request, *args, **kwargs)
+
+        return ratelimit(key='ip', rate=_rate, method='POST', block=False)(_inner)
+
+    return decorator
 
 
 def _client_user_agent(request: HttpRequest) -> str:
@@ -687,9 +733,9 @@ def readyz_view(request: HttpRequest) -> JsonResponse:
 
     Kontroller:
       - DB: `SELECT 1` ile bağlantı doğrulanır (her ortamda)
-      - Redis (Celery broker): yalnız `ANALYSIS_PIPELINE_MODE=celery` iken
-        kontrol edilir. Sync modda Redis gerekmiyor; gereksiz check 503
-        üretir ve load balancer pod'u trafikten düşürür.
+      - Redis cache: `REDIS_CACHE_URL` set edildiyse kontrol edilir; compose bunu
+        rate-limit sayaçlarını worker'lar arasında paylaşmak için kullanır.
+      - Redis broker: yalnız `ANALYSIS_PIPELINE_MODE=celery` iken kontrol edilir.
 
     Herhangi bir check fail ederse 503 + detay. Caller (nginx, ALB, K8s)
     pod'u out-of-rotation alır.
@@ -708,6 +754,21 @@ def readyz_view(request: HttpRequest) -> JsonResponse:
         checks['db'] = f'fail: {exc.__class__.__name__}'
         healthy = False
         logger.warning('Readyz DB check failed: %s', exc)
+
+    # Redis cache check — REDIS_CACHE_URL set edildiyse app ortak cache'e bağımlı.
+    cache_url = str(getattr(settings, 'REDIS_CACHE_URL', '') or '').strip()
+    if cache_url:
+        try:
+            import redis as _redis  # type: ignore
+            client = _redis.from_url(cache_url, socket_connect_timeout=2, socket_timeout=2)
+            client.ping()
+            checks['cache'] = 'ok'
+        except Exception as exc:
+            checks['cache'] = f'fail: {exc.__class__.__name__}'
+            healthy = False
+            logger.warning('Readyz cache check failed: %s', exc)
+    else:
+        checks['cache'] = 'skipped (REDIS_CACHE_URL unset)'
 
     # Redis broker check — yalnız celery mode aktifse
     pipeline_mode = str(getattr(settings, 'ANALYSIS_PIPELINE_MODE', 'sync') or 'sync').lower()
@@ -734,6 +795,7 @@ def readyz_view(request: HttpRequest) -> JsonResponse:
     return JsonResponse({'status': 'ok' if healthy else 'fail', 'checks': checks}, status=status_code)
 
 
+@ip_ratelimit('login')
 def login_view(request: HttpRequest) -> HttpResponse:
     role = request.GET.get("role") or request.POST.get("role") or "doctor"
     role = "doctor" if role not in ("doctor","patient") else role
@@ -854,6 +916,7 @@ def login_view(request: HttpRequest) -> HttpResponse:
     return render(request, "auth/login.html", ctx)
 
 
+@ip_ratelimit('register')
 def register_view(request: HttpRequest) -> HttpResponse:
     """Demo registration: writes to the runtime data store."""
     role = request.GET.get("role") or request.POST.get("role") or "doctor"
@@ -963,6 +1026,7 @@ def register_view(request: HttpRequest) -> HttpResponse:
 
     return render(request, "auth/register.html", ctx)
 
+@ip_ratelimit('otp')
 def phone_check_view(request: HttpRequest) -> HttpResponse:
     """Step-2: show masked phone and ask user to enter last 2 digits."""
     role = request.session.get("pending_role") or "doctor"
@@ -1016,6 +1080,7 @@ def _send_new_sms_code(request: HttpRequest) -> str:
     return otp
 
 
+@ip_ratelimit('otp')
 def sms_verify_view(request: HttpRequest) -> HttpResponse:
     """Step-3: send SMS, accept code within 180s; allow resend with limits."""
     role = request.session.get("pending_role") or "doctor"
@@ -1151,6 +1216,7 @@ def sms_verify_view(request: HttpRequest) -> HttpResponse:
     return render(request, "auth/sms_verify.html", ctx)
 
 
+@ip_ratelimit('otp')
 def verify_view(request: HttpRequest) -> HttpResponse:
     """Backward-compatible route: redirect to the new flow."""
     return redirect("/login/sms/")
@@ -1241,6 +1307,7 @@ def set_theme(request: HttpRequest) -> JsonResponse:
 
 
 
+@ip_ratelimit('upload')
 @require_http_methods(["POST"])
 def save_daily_record(request: HttpRequest) -> JsonResponse:
     if request.session.get("auth_ok") is not True or request.session.get("role") != "patient":
@@ -1338,6 +1405,7 @@ def save_daily_record(request: HttpRequest) -> JsonResponse:
     })
 
 
+@ip_ratelimit('upload')
 @require_http_methods(["POST"])
 def transcribe_audio_view(request: HttpRequest) -> JsonResponse:
     """STT-only endpoint: hasta sesini gönderir, transkripti döner. DiaryEntry
@@ -1357,46 +1425,43 @@ def transcribe_audio_view(request: HttpRequest) -> JsonResponse:
     except ValueError as exc:
         return JsonResponse({"ok": False, "error": str(exc)}, status=400)
     try:
-        from clinicui.services.stt import get_stt_backend
+        from clinicui.services.stt import get_stt_backend, stt_status_from_result
         stt_result = get_stt_backend().transcribe(audio_uri)
     except Exception:
         # PII: ses içeriği / transcript metni loglanmaz; stacktrace whisper.py
         # tarafında log.exception ile zaten yazılıyor (mock_fallback path'i de dahil).
         logger.exception("Transcribe endpoint failed: audio_uri=%s", audio_uri)
         return JsonResponse({"ok": False, "error": "stt_failed"}, status=500)
-    # Log disiplini storage.py:711-732 ile aynı — sadece metadata, hiç text.
+    stt_status = stt_status_from_result(stt_result)
+    # Log disiplini run_analysis_for_entry ile aynı — sadece metadata, hiç text.
     if stt_result.text:
         logger.info(
-            'Transcribe done: patient_key=%s provider=%s latency_ms=%s text_len=%s',
-            patient_key, stt_result.provider, stt_result.latency_ms, len(stt_result.text),
+            'Transcribe done: patient_key=%s provider=%s status=%s latency_ms=%s text_len=%s',
+            patient_key, stt_result.provider, stt_status, stt_result.latency_ms, len(stt_result.text),
         )
     else:
         logger.warning(
-            'Transcribe produced empty transcript: patient_key=%s audio_uri=%s provider=%s latency_ms=%s',
-            patient_key, audio_uri, stt_result.provider, stt_result.latency_ms,
+            'Transcribe produced empty transcript: patient_key=%s audio_uri=%s provider=%s status=%s latency_ms=%s',
+            patient_key, audio_uri, stt_result.provider, stt_status, stt_result.latency_ms,
         )
     # stt_status — STT yolunun istemciye AÇIK (explicit) sağlık göstergesi.
     # "ok": True korunur (bu bir HTTP başarısı; istemci stt_status'a göre dallanır).
     # Üç durum:
     #   "ok"       — text dolu VE provider fallback/error suffix'i taşımıyor.
-    #   "degraded" — provider "+..._fallback" işaretli (whisper.py: mock_fallback /
-    #                error_fallback → gerçek STT düştü; text boş ya da mock olabilir);
+    #   "degraded" — mock provider veya "+..._fallback" işaretli
+    #                (whisper.py: mock_fallback / error_fallback → gerçek STT düştü);
     #                istemci kullanıcıya transkripti gözden geçir/düzenle dedirtmeli.
     #   "empty"    — gerçek backend çalıştı ama text boş (konuşma yok); istemci
     #                yeniden dene / manuel giriş istemeli.
     # degraded, empty'den önceliklidir: fallback işareti varsa text boş olsa dahi
     # "degraded" döneriz — bu bir STT arızasıdır, sessiz "konuşma yok" değil.
-    provider = stt_result.provider or ""
-    if "+" in provider and provider.rsplit("+", 1)[-1].endswith("_fallback"):
-        stt_status = "degraded"
-    elif not stt_result.text:
-        stt_status = "empty"
-    else:
-        stt_status = "ok"
     return JsonResponse({
         "ok": True,
         "transcript": stt_result.text or "",
         "provider": stt_result.provider,
+        "model_id": stt_result.model_id,
+        "language": stt_result.language,
+        "duration_s": stt_result.duration_s,
         "latency_ms": stt_result.latency_ms,
         "stt_status": stt_status,
     })
@@ -1411,6 +1476,10 @@ def api_backend_doctor_patients(request: HttpRequest) -> JsonResponse:
     try:
         rows = list_doctor_patients_backend(doctor_name, doctor_username=doctor_username)
     except Exception:
+        # Eskiden burada hata sessizce yutuluyordu: gerçek bir backend arızası
+        # boş listeye dönüşüp loglarda görünmez kalıyordu. Kontratı (boş liste
+        # fallback) bozmadan önce en azından logla.
+        logger.exception("api_backend_doctor_patients failed for doctor_name=%s", doctor_name)
         rows = []
     return JsonResponse({"ok": True, "items": rows})
 
@@ -1431,6 +1500,12 @@ def api_backend_patient_history(request: HttpRequest) -> JsonResponse:
         try:
             rows0 = list_doctor_patients_backend(session_name, doctor_username=doctor_username)
         except Exception:
+            # Sessiz-yutma noktasıydı: doktorun hasta-seçim listesi arızada boş
+            # dönüp seçimi görünmez biçimde bozuyordu. Fallback'i koru ama logla.
+            logger.exception(
+                "api_backend_patient_history patient-selection failed for doctor_name=%s",
+                session_name,
+            )
             rows0 = []
         selected_row = None
         if requested_key:
@@ -1456,6 +1531,13 @@ def api_backend_patient_history(request: HttpRequest) -> JsonResponse:
             include_analysis=include_analysis,
         )
     except Exception:
+        # Sessiz-yutma noktasıydı: geçmiş sorgusu arızada boş dönüp hatayı
+        # gizliyordu. Kontratı (boş liste fallback) koru ama logla.
+        logger.exception(
+            "api_backend_patient_history query failed for patient_name=%s patient_key=%s",
+            patient_name,
+            patient_key,
+        )
         rows = []
     return JsonResponse({"ok": True, "patient_name": patient_name, "items": rows})
 

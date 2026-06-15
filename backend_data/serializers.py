@@ -3,7 +3,7 @@ from __future__ import annotations
 from rest_framework import serializers
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
-from backend_data.models import AnalysisResult, DiaryEntry, Doctor, Patient, PatientSchedule, User
+from backend_data.models import AnalysisResult, ConsentRecord, DiaryEntry, Doctor, Patient, PatientSchedule, User
 from clinicui.backend_core.storage import diary_audio_access_url
 
 
@@ -135,3 +135,15 @@ class PatientSummarySerializer(serializers.ModelSerializer):
         analyses = getattr(diary, 'api_analysis_results', None)
         analysis = analyses[0] if analyses else diary.analysis_results.order_by('-created_at').first()
         return AnalysisResultSerializer(analysis).data if analysis else {}
+
+
+class ConsentRevokeSerializer(serializers.Serializer):
+    """KVKK madde 11/g — açık rıza geri-alma isteğinin gövde sözleşmesi.
+
+    Tek opsiyonel alan: `kind`. Verilirse yalnız o onay türü (KVKK /
+    OPEN_CONSENT) geri alınır; verilmezse kullanıcının tüm etkin onayları
+    geri alınır. Kimlik (user_key/role) bilinçli olarak burada YOK — IDOR'u
+    önlemek için view kimliği yalnız request.user'dan türetir.
+    """
+
+    kind = serializers.ChoiceField(choices=ConsentRecord.KIND_CHOICES, required=False)

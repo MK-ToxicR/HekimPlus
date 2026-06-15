@@ -32,9 +32,53 @@ cp .env.example .env
 
 Üretimde mutlaka `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS` ve gerekiyorsa `DJANGO_CSRF_TRUSTED_ORIGINS` doldurulmalıdır.
 
-## 4) Veritabanı ve başlatma
+## 4) Docker demo / ops
+
+PostgreSQL-backed lokal ürün/demo stack'i:
 
 ```bash
+docker compose up --build
+```
+
+Bu komut `postgres`, `redis`, tek seferlik `migrate`, `web`,
+`celery-worker` ve `celery-beat` servislerini kaldırır. Migration/seed işi
+`migrate` servisinde tamamlanır; `web` yalnız uygulamayı servis eder.
+Konfigürasyonu image indirmeden doğrulamak için:
+
+```bash
+docker compose config
+```
+
+PostgreSQL kullandığını kanıtlamak için stack ayaktayken:
+
+```bash
+docker compose exec web python manage.py shell -c "from django.db import connection; print(connection.vendor)"
+```
+
+Beklenen çıktı: `postgresql`.
+
+Docker imajı varsayılan olarak gerçek STT için `requirements-stt.txt`
+paketlerini de kurar. Sentiment/diğer ağır ML paketleri ayrı tutulur:
+
+```bash
+docker compose up --build
+INSTALL_ML_DEPS=true docker compose build web  # yalnız sentiment/diğer ML gerekiyorsa
+```
+
+Hızlı/offline mock STT demosu özellikle istenirse:
+
+```bash
+STT_BACKEND=mock INSTALL_STT_DEPS=false docker compose up --build
+```
+
+## 5) Veritabanı ve başlatma
+
+```bash
+export POSTGRES_DB=hekimplus
+export POSTGRES_USER=hekimplus
+export POSTGRES_PASSWORD=hekimplus_demo_password
+export POSTGRES_HOST=127.0.0.1
+export POSTGRES_PORT=5433
 python manage.py migrate
 python manage.py seed_demo_data
 python manage.py runserver
@@ -58,7 +102,7 @@ RBAC ve API regresyon testleri:
 DJANGO_DEBUG=True python3 manage.py test backend_data.tests
 ```
 
-## 5) Duygu analizi varsayılanları
+## 6) Duygu analizi varsayılanları
 
 `clinicui/settings.py` içinde varsayılanlar:
 
@@ -72,7 +116,7 @@ Not: Ortam değişkenleri bu değerleri override eder. Eski bir terminalde model
 $env:SAVASY_MODEL_ID=$null
 ```
 
-## 6) Değerlendirme (accuracy / f1)
+## 7) Değerlendirme (accuracy / f1)
 
 1000 satırlık eval dosyası:
 - `data/sentiment_eval.csv`
@@ -88,19 +132,31 @@ Son raporlar:
 - `artifacts/sentiment_eval_report_base_1000.txt`
 - `artifacts/sentiment_eval_report_stage2_1000.txt`
 
-## 7) Model boyutu notu
+## 8) Model boyutu notu
 
 Repo boyutunu korumak için büyük ağırlık dosyaları `.gitignore` ile dışlanmıştır (ör. `*.safetensors`).
 
 Eğer modeli farklı ortamda çalıştıracaksanız, `artifacts/sentiment-finetuned-stage2` klasörüne ilgili model dosyalarını tekrar koymanız gerekir.
 
-## 8) STT (Speech-to-Text)
+## 9) STT (Speech-to-Text)
 
 Sesli günlük → metin dönüşümü `faster-whisper` ile yerel olarak yapılır (FR-4).
-Varsayılan ayarlar:
+Docker/local ürün varsayılanları:
 
-- `STT_BACKEND=mock` (CI/dev kolaylığı için; gerçek STT için `faster-whisper` yapın)
+- `STT_BACKEND=faster-whisper`
 - `WHISPER_MODEL_ID=medium` (~%13 WER Türkçe; klinik bağlam için minimum)
 - `WHISPER_DEVICE=cpu`, `WHISPER_COMPUTE_TYPE=int8`
+- Docker'da model cache'i `hf-cache` volume'ünde kalır.
+
+`/api/transcribe/` ve backend pipeline STT durumunu açık döndürür/loglar:
+`ok`, `empty` veya `degraded`. Final ürün kabulü için gerçek ses testinde
+`provider=faster-whisper` ve `stt_status=ok` görülmelidir.
+
+Gerçek backend smoke testi:
+
+```bash
+docker compose cp ./sample-tr.wav web:/tmp/sample-tr.wav
+docker compose exec web python manage.py verify_stt /tmp/sample-tr.wav --expect-real --expect-transcript
+```
 
 Tam kurulum, GPU geçişi, sorun giderme: bkz. [docs/stt_setup.md](docs/stt_setup.md).

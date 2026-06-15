@@ -1,0 +1,6 @@
+# Optional non-STT ML dependencies. STT lives in requirements-stt.txt so real
+# speech-to-text can be enabled without forcing torch/sentiment packages.
+transformers==4.53.3
+torch==2.11.0
+datasets==4.0.0
+evaluate==0.4.5

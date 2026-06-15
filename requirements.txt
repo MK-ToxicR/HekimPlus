@@ -1,21 +1,6 @@
-Django==5.2.9
-argon2-cffi==23.1.0
-celery==5.4.0
-djangorestframework==3.15.2
-djangorestframework-simplejwt==5.3.1
-psycopg[binary]==3.3.3
-redis==5.2.1
-transformers==4.53.3
-torch==2.11.0
-datasets==4.0.0
-evaluate==0.4.5
-# STT (FR-4): yerel Whisper backend'i. CTranslate2 reimplementation —
-# openai-whisper'a göre 4-5x CPU hızı + INT8 quantization. PyAV ile audio
-# decoding yaptığı için sistem ffmpeg dep'i şart değil.
-faster-whisper>=1.0,<2.0
-# Hata izleme (P1-7). SENTRY_DSN boşken init no-op; prod'da Django + Celery
-# entegrasyonları + transcript/full_name PII scrub.
-sentry-sdk[django,celery]>=2.0,<3.0
-# Audit-log (P1-5). KVKK mutasyon trail (DiaryEntry/AnalysisResult/
-# Notification/Patient/PatientSchedule who-changed-what kaydı).
-django-auditlog>=2.3,<4.0
+# Full local/dev dependency set. Docker installs requirements-app.txt by
+# default, adds requirements-stt.txt when INSTALL_STT_DEPS=true, and adds
+# requirements-ml.txt only when INSTALL_ML_DEPS=true.
+-r requirements-app.txt
+-r requirements-stt.txt
+-r requirements-ml.txt

@@ -38,6 +38,11 @@ patient/record/ POST → save_daily_record
 
 STT sözleşmesi: `STTBackend.transcribe(audio_storage_path: str) -> STTResult`.
 İki implementation: `MockSTTBackend` (CI/dev fallback) ve `FasterWhisperSTTBackend`.
+`STTResult` tek classifier ile görünür duruma çevrilir:
+
+- `ok` — gerçek provider transcript üretti.
+- `empty` — gerçek provider çalıştı ama konuşma/transcript yok.
+- `degraded` — `mock` provider veya faster-whisper fallback devrede; uygulama çalışır ama kullanıcı manuel metni gözden geçirmelidir.
 
 ---
 
@@ -68,21 +73,39 @@ WHISPER_LANGUAGE=tr
 WHISPER_BEAM_SIZE=5
 ```
 
-`STT_BACKEND=mock` kalırsa STT atlanır, transcript boş kalır, pipeline analiz
-adımına geçer. CI ve geliştirici-laptop'unda model indirmek zorunda kalmamak
-için **default `mock`** ayarlandı.
+Docker/local ürün yolunda varsayılan `STT_BACKEND=faster-whisper` olur.
+`STT_BACKEND=mock` yalnız hızlı/offline demo veya CI senaryosu için bilinçli
+override'dır; bu durumda transcript boş kalır ve `/api/transcribe/` yanıtında
+`stt_status=degraded` döner.
 
 ### 2.3 İlk warm-up
 
-İlk `transcribe` çağrısında HF Hub'dan model dosyaları indirilir:
+İlk gerçek `transcribe` veya Celery warm-up çağrısında HF Hub'dan model
+dosyaları indirilir:
 
 | Model | Disk |
 |---|---|
 | medium | ~1.5 GB |
 | large-v3 | ~3 GB |
 
-Cache lokasyonu: `~/.cache/huggingface/hub/`. CI/container'da bu cache'i
-volume mount etmek warm-up süresini ~60s'den ~5s'ye indirir.
+Cache lokasyonu lokal Python'da `~/.cache/huggingface/hub/`; Docker'da
+`HF_HOME=/hf-cache` ve `hf-cache` named volume kullanılır. Cache dolduktan sonra
+warm-up süresi büyük ölçüde düşer.
+Network kapalı ortamlarda `WHISPER_MODEL_ID` yerel bir model klasörüne
+işaret etmeli veya HF cache önceden doldurulmalıdır; aksi halde backend
+`degraded` fallback'e düşer.
+
+Docker real-STT başlatma:
+
+```bash
+docker compose up --build
+```
+
+Mock'a bilinçli düşmek için:
+
+```bash
+STT_BACKEND=mock INSTALL_STT_DEPS=false docker compose up --build
+```
 
 ---
 
@@ -164,7 +187,7 @@ M-4 SLA (<120s STT+NLP toplam) için medium ile bolca marj.
 ### 5.1 "faster-whisper not installed"
 
 `pip install faster-whisper` ile kurun. Mevcut `STT_BACKEND=mock` ayarı pipeline'ı
-kırmaz, sadece transcript boş kalır.
+kırmaz, sadece transcript boş kalır ve `stt_status=degraded` olarak görünür.
 
 ### 5.2 "model load failed"
 
@@ -183,6 +206,37 @@ hem upload validasyonunu hem buradaki kapsamı genişletin.
 VAD filter (sessizleri atla) çok agresifse boş çıkabilir. `vad_filter=False`
 denemek için kod değişikliği gerekir; alternatif olarak audio level'i çok
 düşükse mikrofon kalibrasyonu sorunu.
+
+`stt_status=empty` yalnız gerçek provider çalışıp boş transcript ürettiğinde
+döner. `mock` veya faster-whisper fallback durumları `degraded` olarak ayrılır.
+
+### 5.5 Model indirmeden test
+
+STT backend davranışı fake backend'lerle doğrulanır; gerçek model indirmez:
+
+```bash
+DJANGO_DEBUG=True .venv/bin/python manage.py test backend_data.tests.test_transcribe_stt_status
+```
+
+### 5.6 Gerçek model smoke testi
+
+Bu test gerçek modeli kullanır; ilk çalıştırma model indirir/cache'ler:
+
+```bash
+docker compose cp ./sample-tr.wav web:/tmp/sample-tr.wav
+docker compose exec web python manage.py verify_stt /tmp/sample-tr.wav --expect-real --expect-transcript
+```
+
+Başarılı ürün çıktısında şu çizgiler beklenir:
+
+```text
+stt_status=ok
+provider=faster-whisper
+transcript_chars=<0'dan büyük sayı>
+```
+
+`stt_status=degraded` veya `provider=mock` görünürse gerçek STT kabulü geçmedi
+demektir.
 
 ---
 

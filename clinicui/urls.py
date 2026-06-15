@@ -1,4 +1,5 @@
 
+from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path
 from . import views
@@ -40,6 +41,9 @@ urlpatterns = [
     path("doctor/approve/", views.doctor_approve_patient),
     path("patient/chat/", views.patient_chat),
     path("patient/record/", views.patient_record),
-
-    path("admin/", admin.site.urls),
 ]
+
+# Admin yüzeyi yalnız env flag açıkken bağlanır (DJANGO_ADMIN_ENABLE).
+# Kapalıyken /admin/ kayıtlı değildir → 404. Bkz. settings.ADMIN_ENABLE.
+if settings.ADMIN_ENABLE:
+    urlpatterns += [path("admin/", admin.site.urls)]

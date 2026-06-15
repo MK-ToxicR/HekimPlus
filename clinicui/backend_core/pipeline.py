@@ -31,6 +31,11 @@ def run_analysis_pipeline_now(diary_id: str) -> Dict[str, Any]:
         'notification': serialize_notification(primary) if primary else {},
         'notifications': [serialize_notification(n) for n in notifications],
         'latency_ms': result['latency_ms'],
+        'stt_status': result.get('stt_status', 'skipped'),
+        'stt_provider': result.get('stt_provider', ''),
+        'stt_model_id': result.get('stt_model_id', ''),
+        'stt_latency_ms': result.get('stt_latency_ms', 0),
+        'stt_duration_s': result.get('stt_duration_s', 0.0),
     }
 
 

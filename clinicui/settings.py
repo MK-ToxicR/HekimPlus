@@ -1,4 +1,5 @@
 import os
+import sys
 from datetime import timedelta
 from pathlib import Path
 
@@ -32,17 +33,17 @@ def _database_settings() -> dict:
     elif os.environ.get('POSTGRES_DB'):
         engine = 'django.db.backends.postgresql'
     else:
-        engine = 'django.db.backends.sqlite3'
+        raise RuntimeError(
+            'PostgreSQL database configuration is required. Set POSTGRES_DB, '
+            'POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_HOST, and POSTGRES_PORT. '
+            'The Docker stack provides these automatically.'
+        )
 
-    if engine == 'django.db.backends.sqlite3':
-        return {
-            'ENGINE': engine,
-            # `or` pattern: env'de değişken `SQLITE_NAME=` olarak boş tanımlanmışsa
-            # `get(key, default)` boş string döner ve default'a düşmez — bu da
-            # SQLite "NAME boş" hatasına yol açar. Boş string falsy olduğu için
-            # `or` zinciri burada default'a güvenli şekilde geçer.
-            'NAME': os.environ.get('SQLITE_NAME') or (BASE_DIR / 'db.sqlite3'),
-        }
+    if engine != 'django.db.backends.postgresql':
+        raise RuntimeError(
+            'Only PostgreSQL is supported for this project runtime. '
+            'Use DB_ENGINE=postgresql or leave DB_ENGINE empty and set POSTGRES_DB.'
+        )
 
     return {
         'ENGINE': engine,
@@ -94,6 +95,9 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'rest_framework',
     'rest_framework_simplejwt',
+    # Logout/blacklist için: refresh token'ı server tarafında geçersiz kılar.
+    # Migration'ları paket içinde gelir; gerçek ortamda `manage.py migrate` şart.
+    'rest_framework_simplejwt.token_blacklist',
     # P1-5 — KVKK mutasyon trail. backend_data'dan ÖNCE değil, sonra konur:
     # backend_data.apps.BackendDataConfig.ready() içinde auditlog.register()
     # çağrılıyor, app order'ı önemli değil.
@@ -103,6 +107,11 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    # WhiteNoise — static dosyaları gunicorn'dan servis eder (ayrı web sunucusu
+    # gerekmez, docker demo stack için). SecurityMiddleware'den hemen SONRA
+    # olmalı. DEBUG runserver'da Django'nun StaticFilesHandler'ı /static/'i zaten
+    # middleware'den önce yakaladığı için bu satır geliştirme akışını bozmaz.
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -183,10 +192,25 @@ STATIC_URL = '/static/'
 STATICFILES_DIRS = [
     BASE_DIR / "static",
 ]
+# collectstatic hedefi — WhiteNoise buradan servis eder (gunicorn/docker).
+STATIC_ROOT = Path(os.environ.get('DJANGO_STATIC_ROOT') or (BASE_DIR / 'staticfiles'))
 
-# `or` pattern: SQLITE_NAME ile aynı sebep — .env'de boş satır olarak gelse
-# bile uygulama default'a güvenli şekilde düşsün. Aksi halde MEDIA_ROOT=Path('')
-# olur (== "current dir") ve audio dosyaları yanlış yere yazılır.
+# WhiteNoise sıkıştırılmış storage. Bilinçli olarak *manifest'siz* sürüm:
+# manifest'li olsaydı DEBUG runserver `{% static %}` çağrılarında staticfiles.json
+# arardı ve collectstatic koşmadan lokal geliştirme kırılırdı. static_versions
+# context processor zaten mtime ile cache-busting yapıyor.
+STORAGES = {
+    'default': {
+        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+    },
+    'staticfiles': {
+        'BACKEND': 'whitenoise.storage.CompressedStaticFilesStorage',
+    },
+}
+
+# `or` pattern: .env'de boş satır olarak gelse bile uygulama default'a güvenli
+# şekilde düşsün. Aksi halde MEDIA_ROOT=Path('') olur (== "current dir") ve
+# audio dosyaları yanlış yere yazılır.
 MEDIA_URL = os.environ.get('DJANGO_MEDIA_URL') or '/media/'
 MEDIA_ROOT = Path(os.environ.get('DJANGO_MEDIA_ROOT') or (BASE_DIR / 'media'))
 
@@ -241,6 +265,12 @@ if not DEBUG:
     SECURE_HSTS_PRELOAD = _env_bool('DJANGO_HSTS_PRELOAD', False)
     SECURE_CONTENT_TYPE_NOSNIFF = True
     SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
+
+
+# Django admin saldırı yüzeyi: prod'da gerek yoksa kapalı kalsın. Bu projede
+# superuser yok; /admin/ açık bırakmak gereksiz bir brute-force/CSRF hedefidir.
+# Default False = devre dışı → /admin/ 404 döner; ihtiyaç olursa env'den aç.
+ADMIN_ENABLE = _env_bool('DJANGO_ADMIN_ENABLE', False)
 
 
 # Mental health / duygu analizi: mock | bounti | savasy (transformers gerekir)
@@ -382,8 +412,9 @@ REST_FRAMEWORK = {
     # P1-4 rate-limit. Anon ve user için global tavan; hassas endpoint'lere
     # `throttle_scope` ile ayrı kova: jwt_token (login brute-force koruma)
     # ve schedule_write (FR-10 doktor mutasyon spam'i). Django function-based
-    # view'lar (login_view, save_daily_record, audio) bu mekanizmanın dışında —
-    # onlar için django-ratelimit follow-up todo.
+    # view'lar (login_view, register, OTP, save_daily_record, transcribe) DRF
+    # throttle'ın dışında kalıyordu → IP-bazlı django-ratelimit ile kapatıldı
+    # (bkz. CACHES + RATELIMIT_* aşağıda ve clinicui.views.ip_ratelimit).
     'DEFAULT_THROTTLE_CLASSES': (
         'rest_framework.throttling.AnonRateThrottle',
         'rest_framework.throttling.UserRateThrottle',
@@ -394,6 +425,7 @@ REST_FRAMEWORK = {
         'user': os.environ.get('DRF_THROTTLE_USER', '200/min'),
         'jwt_token': os.environ.get('DRF_THROTTLE_JWT_TOKEN', '10/min'),
         'schedule_write': os.environ.get('DRF_THROTTLE_SCHEDULE_WRITE', '30/min'),
+        'consent_write': os.environ.get('DRF_THROTTLE_CONSENT_WRITE', '12/min'),
     },
 }
 
@@ -404,6 +436,54 @@ SIMPLE_JWT = {
     # SECRET_KEY rotasyonu JWT'leri öldürmesin diye imza anahtarını ayır.
     # Boşsa SECRET_KEY'e düşer (mevcut davranış); set edilirse rotasyon esnek.
     'SIGNING_KEY': os.environ.get('JWT_SIGNING_KEY') or SECRET_KEY,
+    # NFR-1: Her refresh'te yeni token üret + eskiyi blacklist'e at →
+    # refresh-token replay engellenir (çalınan/sızdırılan refresh sınırsız
+    # yenilenemez). Logout endpoint'i zaten bu blacklist altyapısını kullanır.
+    # Bu iki ayar KASITLI bir güvenlik tercihidir — logout işinin yan etkisi
+    # değil; bu yüzden açık tutuluyor (kapatmak replay yüzeyini geri açar).
+    'ROTATE_REFRESH_TOKENS': True,
+    'BLACKLIST_AFTER_ROTATION': True,
+}
+
+
+# ---------------------------------------------------------------------------
+# Cache — django-ratelimit sayaçlarının dayanağı. Redis paylaşımlı cache, IP
+# rate-limit sayaçlarını TÜM gunicorn worker'ları arasında ortak yapar (tek
+# process'lik LocMemCache her worker'da ayrı sayar → koruma zayıflar). REDIS
+# yoksa (lokal/CI/test) LocMemCache'e düşer; tek process testler için yeterli.
+# CELERY broker db 0'da; çakışmayı önlemek için cache ayrı bir db (default /1).
+# ---------------------------------------------------------------------------
+REDIS_CACHE_URL = os.environ.get('REDIS_CACHE_URL', '').strip()
+if REDIS_CACHE_URL:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': REDIS_CACHE_URL,
+        }
+    }
+else:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': 'hekimplus-local',
+        }
+    }
+
+# ---------------------------------------------------------------------------
+# django-ratelimit — function-based view'lar için IP-bazlı brute-force koruması.
+# login lockout session-cookie'ye yazılıyordu; saldırgan cookie'yi silip sayacı
+# sıfırlayabiliyordu. IP anahtarı paylaşımlı cache'te tutulduğundan bu bypass
+# kapanır. Testlerde default KAPALI: test client tüm isteklerde 127.0.0.1
+# kullandığından mevcut suite'i tetiklerdi; ilgili test @override_settings ile
+# açar. Prod/Docker'da (sys.argv'de 'test' yok) default AÇIK.
+# ---------------------------------------------------------------------------
+RATELIMIT_ENABLE = _env_bool('RATELIMIT_ENABLE', default='test' not in sys.argv)
+# Per-endpoint kovalar (env ile ayarlanabilir). '<sayı>/<periyot>' formatı.
+RATELIMIT_RATES = {
+    'login': os.environ.get('RATELIMIT_LOGIN', '10/m'),
+    'register': os.environ.get('RATELIMIT_REGISTER', '5/m'),
+    'otp': os.environ.get('RATELIMIT_OTP', '10/m'),
+    'upload': os.environ.get('RATELIMIT_UPLOAD', '20/m'),
 }
 
 

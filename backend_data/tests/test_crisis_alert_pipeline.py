@@ -112,6 +112,8 @@ class CrisisAlertPipelineTests(TestCase):
         analysis_row = AnalysisResult.objects.get(diary_entry=entry)
         self.assertEqual(analysis_row.risk_level, AnalysisResult.RISK_HIGH)
         self.assertGreaterEqual(analysis_row.risk_score, 0.8)
+        # intensity, risk_level ile hizalı kalmalı (HIGH risk → HIGH intensity).
+        self.assertEqual(analysis_row.intensity, AnalysisResult.INTENSITY_HIGH)
 
         # 2) DiaryEntry COMPLETED'a geçmeli (PENDING → PROCESSING → COMPLETED).
         entry.refresh_from_db()
@@ -181,4 +183,43 @@ class CrisisAlertPipelineTests(TestCase):
                 type=Notification.TYPE_RISK_ALERT,
             ).exists(),
             'sakin transkript RISK_ALERT üretmemeli',
+        )
+
+
+# Regresyon: _intensity_from_analysis 0–1 risk_score uzayında çalışmalı.
+# Eski kod 70/40 ile karşılaştırıyordu (ölü dal) — 0.86 gibi gerçek bir HIGH
+# skoru yanlışlıkla LOW intensity'ye düşüyordu. Ayrıca sembolik risk_level
+# otoriter olmalı; HIGH/MED/LOW asla intensity ile çelişmemeli.
+class IntensityFromAnalysisTests(TestCase):
+    def _intensity(self, **payload):
+        from clinicui.backend_core.storage import _intensity_from_analysis
+        return _intensity_from_analysis(payload)
+
+    def test_high_numeric_score_maps_to_high_intensity(self):
+        # 0.86 — sözleşmenin HIGH bandı. Etiket gelmese bile sayısal yedek
+        # yol bunu HIGH intensity'ye taşımalı (eski kod LOW döndürürdü).
+        self.assertEqual(
+            self._intensity(risk_score=0.86),
+            AnalysisResult.INTENSITY_HIGH,
+        )
+
+    def test_numeric_fallback_bands(self):
+        self.assertEqual(self._intensity(risk_score=0.45), AnalysisResult.INTENSITY_MEDIUM)
+        self.assertEqual(self._intensity(risk_score=0.2), AnalysisResult.INTENSITY_LOW)
+
+    def test_symbolic_risk_level_is_authoritative(self):
+        # MEDIUM bandı 0.82'ye kadar çıkabilir; sembolik etiket otoriter olduğu
+        # için intensity HIGH'a kaçmamalı (çelişme önlenir).
+        self.assertEqual(
+            self._intensity(risk_level='MEDIUM', risk_score=0.82),
+            AnalysisResult.INTENSITY_MEDIUM,
+        )
+        self.assertEqual(
+            self._intensity(risk_level='HIGH', risk_score=0.86),
+            AnalysisResult.INTENSITY_HIGH,
+        )
+        # LOW etiketi + sınırda sayısal skor: yine LOW (çelişme yok).
+        self.assertEqual(
+            self._intensity(risk_level='LOW', risk_score=0.45),
+            AnalysisResult.INTENSITY_LOW,
         )
