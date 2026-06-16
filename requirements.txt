@@ -1,0 +1,6 @@
+# Full local/dev dependency set. Docker installs requirements-app.txt by
+# default, adds requirements-stt.txt when INSTALL_STT_DEPS=true, and adds
+# requirements-ml.txt only when INSTALL_ML_DEPS=true.
+-r requirements-app.txt
+-r requirements-stt.txt
+-r requirements-ml.txt

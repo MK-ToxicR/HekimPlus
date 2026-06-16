@@ -1,0 +1,47 @@
+rows: 1000
+label_distribution: {'pozitif': 333, 'nötr': 333, 'negatif': 334}
+
+=== BACKEND: mock ===
+accuracy: 0.6030
+f1_macro: 0.6083
+avg_confidence: 0.7148
+providers: {'mock': 1000}
+models: {'mock-keyword-v4': 1000}
+confusion_matrix [negatif, nötr, pozitif]:
+[[135, 199, 0], [50, 266, 17], [0, 131, 202]]
+
+classification_report:
+label        precision  recall     f1-score  support
+negatif       0.7297   0.4042      0.5202      334
+nötr          0.4463   0.7988      0.5727      333
+pozitif       0.9224   0.6066      0.7319      333
+
+=== BACKEND: savasy ===
+accuracy: 0.5130
+f1_macro: 0.4334
+avg_confidence: 0.8916
+providers: {'savasy': 1000}
+models: {'savasy/bert-base-turkish-sentiment-cased': 1000}
+confusion_matrix [negatif, nötr, pozitif]:
+[[257, 3, 74], [164, 15, 154], [78, 14, 241]]
+
+classification_report:
+label        precision  recall     f1-score  support
+negatif       0.5150   0.7695      0.6170      334
+nötr          0.4688   0.0450      0.0822      333
+pozitif       0.5139   0.7237      0.6010      333
+
+=== BACKEND: current ===
+accuracy: 0.5130
+f1_macro: 0.4334
+avg_confidence: 0.8916
+providers: {'savasy': 1000}
+models: {'savasy/bert-base-turkish-sentiment-cased': 1000}
+confusion_matrix [negatif, nötr, pozitif]:
+[[257, 3, 74], [164, 15, 154], [78, 14, 241]]
+
+classification_report:
+label        precision  recall     f1-score  support
+negatif       0.5150   0.7695      0.6170      334
+nötr          0.4688   0.0450      0.0822      333
+pozitif       0.5139   0.7237      0.6010      333

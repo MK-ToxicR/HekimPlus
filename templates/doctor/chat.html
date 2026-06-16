@@ -1,0 +1,480 @@
+{% extends "base.html" %}
+
+{% block title %}Sohbet • Hekim{% endblock %}
+{% block body_class %}chat-page{% endblock %}
+
+{% block content %}
+{{ doctor_chat_seed|json_script:"doctorChatSeed" }}
+
+<div class="d-flex align-items-start justify-content-between flex-wrap gap-2 mb-3">
+  <div>
+    <div class="muted" style="font-weight:800;">Hekim Paneli</div>
+    <h2 class="m-0" style="font-weight:900;">Danışanlarla Sohbet</h2>
+    <div class="muted">Mesajlaşmalar güvenli saklanır. Acil durumda 112 ile iletişime geçmeleri konusunda bilgilendirin.</div>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="/doctor/patients/" class="btn btn-grad">Danışan Özeti</a>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-12 col-xl-4">
+    <div class="cardx h-100">
+      <div class="cardx-head">
+        <h3 class="h-title">Sohbetler</h3>
+        <div class="muted">Klinik mesajlaşma</div>
+      </div>
+      <div class="cardx-body">
+        <input id="chatSearch" class="form-control mb-3" placeholder="Ara (danışan adı)" />
+        <div id="chatList" class="chat-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-12 col-xl-8">
+    <div class="row g-3">
+      <div class="col-12 col-lg-8">
+        <div class="cardx h-100 d-flex flex-column chat-panel">
+          <div class="chat-head">
+            <div class="d-flex align-items-center gap-2">
+              <div class="avatar" id="chatAvatar">DN</div>
+              <div>
+                <div style="font-weight:900;" id="chatTitle">Danışan seçin</div>
+                <div class="muted" style="font-size:12px;" id="chatSub">Soldan bir danışan seçerek son kayıt bazlı görünümü açın.</div>
+              </div>
+            </div>
+            <div class="d-flex gap-2">
+              <button class="btn btn-soft btn-sm" type="button" id="btnFiles">Dosyalar</button>
+              <button class="btn btn-soft btn-sm" type="button" id="btnHistory">Günlük Kayıt Geçmişi</button>
+              <a class="icon-btn" href="/doctor/record/" title="Günlük Kayıt" id="btnRecordLink"><span style="font-size:18px; line-height:1;">📝</span></a>
+              <button class="icon-btn" type="button" title="Ayarlar" id="btnChatSettings"><span style="font-size:18px; line-height:1;">⚙️</span></button>
+            </div>
+          </div>
+
+          <div class="privacy-ribbon">
+            <span class="badgex ok">KVKK</span>
+            <span class="muted" style="font-size:12px; font-weight:800;">AI analizine giden payload maskelenir (isim/kimlik yok).</span>
+          </div>
+
+          <div class="chat-body" id="chatBody"></div>
+
+          <div class="chat-compose">
+            <input id="msgInput" class="compose-input" placeholder="Mesaj yazın..." />
+            <button id="btnSend" class="send-btn" type="button">Gönder</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-12 col-lg-4">
+        <div class="d-flex flex-column gap-3">
+          <div class="cardx">
+            <div class="cardx-head"><h3 class="h-title">Takip Özeti</h3><div class="muted">Seçili danışan</div></div>
+            <div class="cardx-body">
+              <div class="p-3" style="border:1px solid var(--line); border-radius:16px; background: linear-gradient(135deg, rgba(14,90,167,0.08), rgba(20,198,211,0.06));">
+                <div class="d-flex justify-content-between gap-3">
+                  <div>
+                    <div class="muted" style="font-weight:800; font-size:12px;">DANIŞAN</div>
+                    <div style="font-weight:900; font-size:18px;" id="summaryPatientName">—</div>
+                  </div>
+                  <div class="text-end">
+                    <div class="muted" style="font-weight:800; font-size:12px;">RİSK</div>
+                    <div style="font-weight:900; font-size:18px;" id="summaryRiskLabel">—</div>
+                  </div>
+                </div>
+                <div class="d-flex justify-content-between gap-3 mt-3">
+                  <div>
+                    <div class="muted" style="font-weight:800; font-size:12px;">SON KAYIT</div>
+                    <div style="font-weight:900; font-size:16px;" id="summaryLastDate">—</div>
+                  </div>
+                  <div class="text-end">
+                    <div class="muted" style="font-weight:800; font-size:12px;">UYKU</div>
+                    <div style="font-weight:900; font-size:16px;" id="summarySleepLabel">—</div>
+                  </div>
+                </div>
+              </div>
+              <div class="d-flex gap-2 mt-3">
+                <button class="btn btn-soft w-100" type="button" id="btnSummaryHistory">Geçmişi Aç</button>
+                <a class="btn btn-grad w-100" href="/doctor/patients/" id="btnSummaryProfile">Detaya Git</a>
+              </div>
+              <div class="mt-3 muted" style="font-size:13px;" id="summaryHint">Henüz seçili danışan yok.</div>
+            </div>
+          </div>
+
+          <div class="cardx">
+            <div class="cardx-head"><h3 class="h-title">Güvenlik</h3><div class="muted">Klinik standart</div></div>
+            <div class="cardx-body">
+              <div class="d-flex gap-2 align-items-start p-3" style="border:1px solid var(--line); border-radius:16px;">
+                <span class="badgex ok">Şifreli</span>
+                <div><div style="font-weight:900;">Veri Koruma</div><div class="muted" style="font-size:13px;">Mesajlar şifreli saklanır, yetkisiz erişim engellenir.</div></div>
+              </div>
+              <div class="d-flex gap-2 align-items-start p-3 mt-2" style="border:1px solid var(--line); border-radius:16px;">
+                <span class="badgex warn">Acil</span>
+                <div><div style="font-weight:900;">Kriz Durumu</div><div class="muted" style="font-size:13px;">Acil durumda 112 / destek hattına başvurun.</div></div>
+              </div>
+              <div class="d-flex gap-2 align-items-start p-3 mt-2" style="border:1px solid var(--line); border-radius:16px;">
+                <span class="badgex ok">AI</span>
+                <div><div style="font-weight:900;">Maskeleme</div><div class="muted" style="font-size:13px;">AI analizinde kimlik bilgileri maskelenir.</div></div>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block body_extra %}
+<div class="modal fade" id="modalChatFiles" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-lg"><div class="modal-content" style="border-radius:22px;"><div class="modal-header"><h5 class="modal-title" style="font-weight:900;">Dosyalar</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div><div class="modal-body" id="chatFilesBody"></div></div></div>
+</div>
+<div class="modal fade" id="modalChatHistory" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-lg"><div class="modal-content" style="border-radius:22px;"><div class="modal-header"><h5 class="modal-title" style="font-weight:900;">Günlük Kayıt Geçmişi</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div><div class="modal-body" id="chatHistoryBody"></div></div></div>
+</div>
+<div class="modal fade" id="modalChatSettings" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered"><div class="modal-content" style="border-radius:22px;"><div class="modal-header"><h5 class="modal-title" style="font-weight:900;">Sohbet Ayarları</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div><div class="modal-body" id="chatSettingsBody"></div></div></div>
+</div>
+
+<script>
+  const doctorName = "{{ request.session.user_name|default:'Hekim'|escapejs }}";
+  const qs = new URLSearchParams(window.location.search);
+
+  let rawChats = [];
+  try{
+    const parsed = JSON.parse(document.getElementById("doctorChatSeed").textContent);
+    if(Array.isArray(parsed)) rawChats = parsed;
+  }catch(_){}
+
+  function esc(s){
+    return (s || "").toString().replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
+  }
+
+  function initials(name){
+    const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
+    if(parts.length >= 2) return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+    if(parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return "DN";
+  }
+
+  function textPreview(text){
+    const value = String(text || "").trim();
+    if(!value) return "Henüz günlük kayıt görünmüyor.";
+    return value.length > 90 ? value.slice(0, 90) + "…" : value;
+  }
+
+  function riskBadgeText(badge){
+    if(badge === "warn") return "Yüksek";
+    if(badge === "mid") return "Orta";
+    return "Stabil";
+  }
+
+  function normalizeChatRow(row){
+    const latestRecord = row.latestRecord || {};
+    const latestAnalysis = row.latestAnalysis || {};
+    return {
+      id: String(row.id || row.username || row.name || "patient"),
+      username: String(row.username || ""),
+      name: String(row.name || "Danışan"),
+      last: String(row.last || "Kayıt yok"),
+      preview: textPreview(row.note || latestRecord.record_text || ""),
+      avatar: initials(row.name),
+      risk: String(row.risk || "Stabil"),
+      badge: String(row.badge || "ok"),
+      note: String(row.note || latestRecord.record_text || ""),
+      sleep: String(row.sleep || latestRecord.sleep || "—"),
+      latestRecord,
+      latestAnalysis,
+    };
+  }
+
+  const chats = rawChats.map(normalizeChatRow);
+  const historyCache = {};
+  const chatList = document.getElementById("chatList");
+  const chatSearch = document.getElementById("chatSearch");
+  const chatBody = document.getElementById("chatBody");
+  const chatTitle = document.getElementById("chatTitle");
+  const chatAvatar = document.getElementById("chatAvatar");
+  const chatSub = document.getElementById("chatSub");
+  const recordBtn = document.getElementById("btnRecordLink");
+  const btnFiles = document.getElementById("btnFiles");
+  const btnHistory = document.getElementById("btnHistory");
+  const btnChatSettings = document.getElementById("btnChatSettings");
+  const btnSummaryHistory = document.getElementById("btnSummaryHistory");
+  const btnSummaryProfile = document.getElementById("btnSummaryProfile");
+  const summaryPatientName = document.getElementById("summaryPatientName");
+  const summaryRiskLabel = document.getElementById("summaryRiskLabel");
+  const summaryLastDate = document.getElementById("summaryLastDate");
+  const summarySleepLabel = document.getElementById("summarySleepLabel");
+  const summaryHint = document.getElementById("summaryHint");
+  const btnSend = document.getElementById("btnSend");
+  const msgInput = document.getElementById("msgInput");
+
+  let currentChat = null;
+
+  function findChat(token){
+    const clean = String(token || "").trim();
+    if(!clean) return null;
+    return chats.find(item => item.username === clean || item.id === clean || item.name === clean) || null;
+  }
+
+  function renderEmptyShell(message){
+    if(chatList) chatList.innerHTML = `<div class="p-3 muted" style="border:1px solid var(--line); border-radius:16px; font-size:13px;">${esc(message)}</div>`;
+    if(chatTitle) chatTitle.textContent = "Danışan seçin";
+    if(chatAvatar) chatAvatar.textContent = "DN";
+    if(chatSub) chatSub.textContent = "Bu hekim hesabına bağlı danışan bulunmuyor.";
+    if(chatBody){
+      chatBody.innerHTML = `<div class="system-note">${esc(message)}</div>`;
+    }
+    if(summaryPatientName) summaryPatientName.textContent = "—";
+    if(summaryRiskLabel) summaryRiskLabel.textContent = "—";
+    if(summaryLastDate) summaryLastDate.textContent = "—";
+    if(summarySleepLabel) summarySleepLabel.textContent = "—";
+    if(summaryHint) summaryHint.textContent = "Aktif danışan görünmediği için sohbet özeti oluşturulamadı.";
+  }
+
+  function buildConversation(c){
+    const messages = [];
+    const intro = `Merhaba ${c.name}, son kaydını gördüm.`;
+    if(c.note){
+      messages.push({side:"left", text:intro, time:c.last});
+      messages.push({side:"right", text:c.note, time:c.last});
+    }else{
+      messages.push({side:"left", text:`${intro} Henüz günlük kayıt görünmüyor; uygun olduğunda kısa bir check-in mesajı gönderebilirsin.`, time:"Şimdi"});
+    }
+
+    let followUp = "Bugün iyi giden noktaları da konuşup rutinini korumaya odaklanabiliriz.";
+    if(c.risk === "Yüksek") followUp = "Yoğun sinyal görüyorum. Önce güvenlik durumunu ve en baskın tetikleyiciyi netleştirelim.";
+    else if(c.risk === "Orta") followUp = "Son kayıtta dikkat çeken bir yük artışı var. Bugün stresi en çok ne etkiledi?";
+
+    messages.push({side:"left", text: followUp, time:"Şimdi"});
+    return messages;
+  }
+
+  function updateSummaryCard(c){
+    if(summaryPatientName) summaryPatientName.textContent = c.name;
+    if(summaryRiskLabel) summaryRiskLabel.textContent = c.risk || riskBadgeText(c.badge);
+    if(summaryLastDate) summaryLastDate.textContent = c.last || "Kayıt yok";
+    if(summarySleepLabel) summarySleepLabel.textContent = c.sleep || "—";
+    if(summaryHint){
+      summaryHint.textContent = c.note
+        ? "Son günlük kayıt özeti sohbet alanında gösteriliyor."
+        : "Henüz günlük kayıt bulunmuyor. İlk temas için kısa bir mesaj gönderebilirsin.";
+    }
+    if(btnSummaryProfile){
+      btnSummaryProfile.href = `/doctor/patients/?patient_name=${encodeURIComponent(c.name)}`;
+    }
+  }
+
+  function renderChat(token){
+    const selected = findChat(token) || chats[0] || null;
+    if(!selected){
+      renderEmptyShell("Bu hekim hesabına bağlı onaylı danışan bulunmuyor.");
+      return;
+    }
+    currentChat = selected;
+    if(chatTitle) chatTitle.textContent = selected.name;
+    if(chatAvatar) chatAvatar.textContent = selected.avatar;
+    if(chatSub){
+      chatSub.textContent = `${selected.risk} risk • Son kayıt: ${selected.last}`;
+    }
+    if(recordBtn){
+      recordBtn.setAttribute(
+        "href",
+        `/doctor/record/?patient_key=${encodeURIComponent(selected.username)}&patient_name=${encodeURIComponent(selected.name)}`
+      );
+    }
+
+    updateSummaryCard(selected);
+
+    const messages = buildConversation(selected);
+    chatBody.innerHTML = `
+      <div class="chat-date">${esc(selected.last)}</div>
+      ${messages.map(m => `
+        <div class="msg-row ${m.side}">
+          <div class="bubble ${m.side === 'left' ? 'incoming' : 'outgoing'}">
+            ${esc(m.text)}
+            <div class="msg-meta">${esc(m.time)}</div>
+          </div>
+        </div>
+      `).join("")}
+      <div class="system-note">Not: Bu sohbet acil hat değildir. Kriz halinde 112 / acil destek hattına başvurun.</div>
+    `;
+    chatBody.scrollTop = chatBody.scrollHeight;
+
+    document.querySelectorAll(".chat-item").forEach(el => el.classList.remove("active"));
+    document.querySelectorAll(".chat-item").forEach(el => {
+      if((el.getAttribute("data-token") || "") === (selected.username || selected.id || selected.name)){
+        el.classList.add("active");
+      }
+    });
+  }
+
+  function renderList(items){
+    if(!chatList) return;
+    if(!items.length){
+      chatList.innerHTML = `<div class="p-3 muted" style="border:1px solid var(--line); border-radius:16px; font-size:13px;">Bu görünüm için danışan bulunamadı.</div>`;
+      return;
+    }
+
+    chatList.innerHTML = items.map(item => `
+      <button class="chat-item" type="button" data-token="${esc(item.username || item.id || item.name)}">
+        <div class="avatar">${esc(item.avatar)}</div>
+        <div class="flex-grow-1 text-start">
+          <div class="d-flex align-items-center justify-content-between">
+            <div style="font-weight:900;">${esc(item.name)}</div>
+            <div class="muted" style="font-size:12px;">${esc(item.last)}</div>
+          </div>
+          <div class="muted text-truncate" style="max-width: 240px; font-size:13px;">${esc(item.preview)}</div>
+        </div>
+      </button>
+    `).join("");
+
+    chatList.querySelectorAll(".chat-item").forEach(btn => {
+      btn.addEventListener("click", () => renderChat(btn.getAttribute("data-token")));
+    });
+  }
+
+  async function fetchHistory(c){
+    const cacheKey = c.username || c.id;
+    if(historyCache[cacheKey]) return historyCache[cacheKey];
+    if(!c.username){
+      historyCache[cacheKey] = [];
+      return [];
+    }
+    try{
+      const res = await fetch(`/api/backend/patient/history/?patient_key=${encodeURIComponent(c.username)}`);
+      const data = await res.json();
+      historyCache[cacheKey] = (data && data.ok && Array.isArray(data.items)) ? data.items : [];
+      return historyCache[cacheKey];
+    }catch(_){
+      historyCache[cacheKey] = [];
+      return [];
+    }
+  }
+
+  function historyHtml(c, items){
+    if(!items.length){
+      return `<div class="muted" style="font-weight:900;">${esc(c.name)} için kayıt geçmişi bulunamadı.</div>`;
+    }
+    return items.map(item => {
+      const audioUrl = item.audio_url || item.audio_uri || "";
+      return `
+        <div class="p-3 mb-2" style="border:1px solid var(--line); border-radius:18px;">
+          <div class="d-flex align-items-center justify-content-between gap-2">
+            <div style="font-weight:900;">${esc(item.created_at_iso || "Kayıt")}</div>
+            <span class="badgex ${String(item.risk_level || "").toUpperCase() === "HIGH" ? "warn" : String(item.risk_level || "").toUpperCase() === "MEDIUM" ? "mid" : "ok"}">${esc(item.risk_level || "LOW")}</span>
+          </div>
+          <div class="muted mt-2" style="font-size:13px;">${esc(item.record_text || "Metin bulunmuyor.")}</div>
+          ${audioUrl ? `<a class="btn btn-soft btn-sm mt-2" href="${esc(audioUrl)}" target="_blank" rel="noopener">Ses kaydını aç</a>` : ``}
+          <div class="mt-2" style="display:grid; gap:8px;">
+            <div class="d-flex justify-content-between" style="border:1px solid var(--line); border-radius:14px; padding:8px 10px;"><div style="font-weight:900;">Stres</div><div class="muted" style="font-weight:900;">${esc(item.stress)}/10</div></div>
+            <div class="d-flex justify-content-between" style="border:1px solid var(--line); border-radius:14px; padding:8px 10px;"><div style="font-weight:900;">Duygu durumu</div><div class="muted" style="font-weight:900;">${esc(item.mood || "normal")}</div></div>
+            <div class="d-flex justify-content-between" style="border:1px solid var(--line); border-radius:14px; padding:8px 10px;"><div style="font-weight:900;">Uyku</div><div class="muted" style="font-weight:900;">${esc(item.sleep || "—")}</div></div>
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  function filesHtml(c){
+    const latestText = c.note || "Henüz günlük kayıt görünmüyor.";
+    return `
+      <div style="display:grid; gap:10px;">
+        <div class="p-3" style="border:1px solid var(--line); border-radius:18px;">
+          <div style="font-weight:900;">Son Kayıt Özeti</div>
+          <div class="muted" style="font-size:13px;">${esc(c.name)} • ${esc(latestText)}</div>
+        </div>
+        <div class="p-3" style="border:1px solid var(--line); border-radius:18px;">
+          <div style="font-weight:900;">Risk Durumu</div>
+          <div class="muted" style="font-size:13px;">${esc(c.risk)} risk • Uyku: ${esc(c.sleep || "—")}</div>
+        </div>
+        <div class="p-3" style="border:1px solid var(--line); border-radius:18px;">
+          <div style="font-weight:900;">Sohbet Notu</div>
+          <div class="muted" style="font-size:13px;">Bu görünüm günlük kayıt ve analiz özetine dayanır; bağımsız dosya deposu kullanılmıyor.</div>
+        </div>
+      </div>
+    `;
+  }
+
+  function settingsHtml(c){
+    return `
+      <div style="display:grid; gap:10px;">
+        <div class="form-check form-switch"><input class="form-check-input" type="checkbox" checked id="swMute"><label class="form-check-label" for="swMute">${esc(c.name)} için bildirimler açık</label></div>
+        <div class="form-check form-switch"><input class="form-check-input" type="checkbox" checked id="swMaskChat"><label class="form-check-label" for="swMaskChat">AI analizinde maskeleme aktif</label></div>
+        <div class="p-3" style="border:1px solid var(--line); border-radius:18px;"><div style="font-weight:900;">Kaynak</div><div class="muted" style="font-size:13px;">Bu ekran danışan listesi ve günlük kayıt geçmişini veritabanından okur. Hekim mesaj taslakları ise bu sürümde kalıcı saklanmaz.</div></div>
+      </div>
+    `;
+  }
+
+  async function openHistoryModal(){
+    if(!currentChat) return;
+    document.getElementById("chatHistoryBody").innerHTML = `<div class="muted" style="font-weight:900;">Kayıt geçmişi hazırlanıyor...</div>`;
+    new bootstrap.Modal(document.getElementById("modalChatHistory")).show();
+    const items = await fetchHistory(currentChat);
+    document.getElementById("chatHistoryBody").innerHTML = historyHtml(currentChat, items);
+  }
+
+  renderList(chats);
+
+  if(chatSearch){
+    chatSearch.addEventListener("input", (e) => {
+      const q = String(e.target.value || "").toLowerCase().trim();
+      const filtered = chats.filter(item => `${item.name} ${item.username} ${item.id}`.toLowerCase().includes(q));
+      renderList(filtered);
+      if(filtered.length && (!currentChat || !filtered.some(item => item.id === currentChat.id))){
+        renderChat(filtered[0].username || filtered[0].id || filtered[0].name);
+      }
+      if(!filtered.length){
+        chatBody.innerHTML = `<div class="system-note">Arama ile eşleşen danışan bulunamadı.</div>`;
+      }
+    });
+  }
+
+  const selectedToken = qs.get("patient_key") || qs.get("patient_name") || qs.get("pid");
+  if(chats.length) renderChat(selectedToken || chats[0].username || chats[0].id || chats[0].name);
+  else renderEmptyShell("Bu hekim hesabına bağlı onaylı danışan bulunmuyor.");
+
+  if(btnFiles){
+    btnFiles.addEventListener("click", () => {
+      if(!currentChat) return;
+      document.getElementById("chatFilesBody").innerHTML = filesHtml(currentChat);
+      new bootstrap.Modal(document.getElementById("modalChatFiles")).show();
+    });
+  }
+
+  if(btnHistory) btnHistory.addEventListener("click", () => { void openHistoryModal(); });
+  if(btnSummaryHistory) btnSummaryHistory.addEventListener("click", () => { void openHistoryModal(); });
+
+  if(btnChatSettings){
+    btnChatSettings.addEventListener("click", () => {
+      if(!currentChat) return;
+      document.getElementById("chatSettingsBody").innerHTML = settingsHtml(currentChat);
+      new bootstrap.Modal(document.getElementById("modalChatSettings")).show();
+    });
+  }
+
+  function sendMsg(){
+    const text = String(msgInput.value || "").trim();
+    if(!text || !currentChat) return;
+
+    const time = new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+    const row = document.createElement("div");
+    row.className = "msg-row right";
+    row.innerHTML = `
+      <div class="bubble outgoing">
+        ${esc(text)}
+        <div class="msg-meta">${esc(time)}</div>
+      </div>
+    `;
+    chatBody.appendChild(row);
+    msgInput.value = "";
+    chatBody.scrollTop = chatBody.scrollHeight;
+  }
+
+  if(btnSend) btnSend.addEventListener("click", sendMsg);
+  if(msgInput) msgInput.addEventListener("keydown", (e) => { if(e.key === "Enter") sendMsg(); });
+</script>
+
+{% endblock %}

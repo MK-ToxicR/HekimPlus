@@ -1,0 +1,32 @@
+rows: 1000
+label_distribution: {'pozitif': 333, 'nötr': 333, 'negatif': 334}
+
+=== BACKEND: savasy ===
+accuracy: 0.8070
+f1_macro: 0.7971
+avg_confidence: 0.8770
+providers: {'savasy': 1000}
+models: {'artifacts/sentiment-finetuned-stage2': 1000}
+confusion_matrix [negatif, nötr, pozitif]:
+[[321, 11, 2], [63, 186, 84], [33, 0, 300]]
+
+classification_report:
+label        precision  recall     f1-score  support
+negatif       0.7698   0.9611      0.8549      334
+nötr          0.9442   0.5586      0.7019      333
+pozitif       0.7772   0.9009      0.8345      333
+
+=== BACKEND: current ===
+accuracy: 0.8070
+f1_macro: 0.7971
+avg_confidence: 0.8770
+providers: {'savasy': 1000}
+models: {'artifacts/sentiment-finetuned-stage2': 1000}
+confusion_matrix [negatif, nötr, pozitif]:
+[[321, 11, 2], [63, 186, 84], [33, 0, 300]]
+
+classification_report:
+label        precision  recall     f1-score  support
+negatif       0.7698   0.9611      0.8549      334
+nötr          0.9442   0.5586      0.7019      333
+pozitif       0.7772   0.9009      0.8345      333

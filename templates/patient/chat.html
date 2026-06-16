@@ -1,0 +1,349 @@
+{% extends "base.html" %}
+
+{% load static %}
+{% block title %}Sohbet • Danışan{% endblock %}
+{% block body_class %}chat-page{% endblock %}
+{% block content %}
+<div class="d-flex align-items-start justify-content-between flex-wrap gap-2 mb-3">
+  <div>
+    <div class="muted" style="font-weight:800;">Danışan Paneli</div>
+    <h2 class="m-0" style="font-weight:900;">Uzmanınızla Sohbet</h2>
+    <div class="muted">Mesajlaşmalar güvenli saklanır. Acil durumda 112 ile iletişime geçin.</div>
+    <div class="muted d-xl-none" style="font-size:12px; font-weight:800;">İpucu: <b>Duygu Asistanı</b> soldaki listede; küçük ekranda önce listeyi kaydırın veya <a href="/patient/chat/?thread=mh_assistant">bu bağlantı</a> ile doğrudan açın.</div>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="/patient/record/" class="btn btn-soft">Günlük Kayıt</a>
+    <a href="#" class="btn btn-grad" data-ui-action="appointment-info">Randevu Bilgisi</a>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-12 col-xl-4">
+    <div class="cardx h-100">
+      <div class="cardx-head">
+        <h3 class="h-title">Sohbetler</h3>
+        <div class="muted">Klinik mesajlaşma</div>
+      </div>
+      <div class="cardx-body">
+        <input class="form-control mb-3" placeholder="Ara (uzman adı)" />
+        <div class="chat-list">
+          <button class="chat-item active" type="button" data-thread="doctor">
+            <div class="avatar">DR</div>
+            <div class="flex-grow-1 text-start">
+              <div class="d-flex align-items-center justify-content-between">
+                <div style="font-weight:900;" id="threadTitle">Dr. {{ doctor_name }}</div>
+                <div class="muted" style="font-size:12px;">Bugün</div>
+              </div>
+              <div class="muted text-truncate" style="max-width: 240px; font-size:13px;">
+                Kaydınızı aldım, teşekkürler. Bugün nasıl hissediyorsunuz?
+              </div>
+            </div>
+          </button>
+
+          <button class="chat-item" type="button" data-thread="mh_assistant">
+            <div class="avatar" style="background: rgba(99,102,241,0.12); border-color: rgba(99,102,241,0.35); color: #4338ca;">AI</div>
+            <div class="flex-grow-1 text-start">
+              <div class="d-flex align-items-center justify-content-between">
+                <div style="font-weight:900;">Duygu Asistanı</div>
+                <div class="muted" style="font-size:12px;">AI</div>
+              </div>
+              <div class="muted text-truncate" style="max-width: 240px; font-size:13px;">
+                Duygu sinyali • destek sohbeti
+              </div>
+            </div>
+          </button>
+
+          <button class="chat-item" type="button" data-thread="support">
+            <div class="avatar" style="background: rgba(20,198,211,0.15); border-color: rgba(20,198,211,0.35); color: var(--teal);">KL</div>
+            <div class="flex-grow-1 text-start">
+              <div class="d-flex align-items-center justify-content-between">
+                <div style="font-weight:900;">Klinik Destek</div>
+                <div class="muted" style="font-size:12px;">{{ notif_count|default:0 }} bildirim</div>
+              </div>
+              <div class="muted text-truncate" style="max-width: 240px; font-size:13px;">Sistem ve bildirim mesajları</div>
+            </div>
+          </button>
+        </div>      </div>
+    </div>
+  </div>
+
+  <div class="col-12 col-xl-8">
+    <div class="row g-3">
+      <div class="col-12 col-lg-8">
+        <div class="cardx h-100 d-flex flex-column chat-panel">
+          <div class="chat-head">
+            <div class="d-flex align-items-center gap-2">
+              <div class="avatar">DR</div>
+              <div>
+                <div style="font-weight:900;" id="chatHeadTitle">Dr. {{ doctor_name }}</div>
+                <div class="muted" style="font-size:12px;" id="chatHeadSub">Cevap süresi: genelde 1–3 saat • <span class="dot"></span> Çevrimiçi</div>
+              </div>
+            </div>
+            <div class="d-flex gap-2">
+              <button class="btn btn-soft btn-sm" type="button" data-ui-action="chat-files">Dosyalar</button>
+              <button class="icon-btn" type="button" title="Ayarlar" data-ui-action="chat-settings"><span style="font-size:18px; line-height:1;">⚙️</span></button>
+            </div>
+          </div>
+
+          <div class="privacy-ribbon">
+            <span class="badgex ok">KVKK</span>
+            <span class="muted" style="font-size:12px; font-weight:800;">AI analizine giden payload maskelenir (isim/kimlik yok).</span>
+          </div>
+
+          <div class="chat-body" id="chatBody">
+            <div class="chat-date">Bugün</div>
+
+            <div class="msg-row left"><div class="bubble incoming">Merhaba, günlük kaydınızı aldım. Bugün nasıl hissediyorsunuz?<div class="msg-meta">10:14</div></div></div>
+            <div class="msg-row right"><div class="bubble outgoing">Merhaba hocam. Biraz kaygılıyım, uyku düzenim bozuldu.<div class="msg-meta">10:16</div></div></div>
+            <div class="msg-row left"><div class="bubble incoming">Anladım. Bugün kaygıyı tetikleyen belirli bir durum oldu mu?<div class="msg-meta">10:18</div></div></div>
+
+            <div class="system-note">Not: Bu sohbet acil hat değildir. Kriz halinde 112 / acil destek hattına başvurun.</div>
+          </div>
+
+          <div class="chat-compose">
+            <input id="msgInput" class="compose-input" placeholder="Mesaj yazın..." />
+            <button id="btnSend" class="send-btn" type="button">Gönder</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-12 col-lg-4">
+        <div class="d-flex flex-column gap-3">
+          <div class="cardx">
+            <div class="cardx-head"><h3 class="h-title">Destek Özeti</h3><div class="muted">Güncel durum</div></div>
+            <div class="cardx-body">
+              <div class="p-3" style="border:1px solid var(--line); border-radius:16px; background: linear-gradient(135deg, rgba(14,90,167,0.08), rgba(20,198,211,0.06));">
+                <div class="d-flex justify-content-between">
+                  <div><div class="muted" style="font-weight:800; font-size:12px;">HEKİM</div><div style="font-weight:900; font-size:18px;">Dr. {{ doctor_name }}</div></div>
+                  <div class="text-end"><div class="muted" style="font-weight:800; font-size:12px;">BİLDİRİM</div><div style="font-weight:900; font-size:18px;">{{ notif_count|default:0 }}</div></div>
+                </div>
+              </div>
+              <div class="d-flex gap-2 mt-3">
+                <button class="btn btn-soft w-100" type="button" data-bs-toggle="modal" data-bs-target="#liveSupportModal">Canlı Destek</button>
+                <a class="btn btn-grad w-100" href="/patient/record/">Günlük Kayıt</a>
+              </div>
+              <div class="mt-3 muted" style="font-size:13px;">Destek ve bilgilendirme mesajları bildirim alanı ile tutarlı tutulur.</div>
+            </div>
+          </div>
+
+          <div class="cardx">
+            <div class="cardx-head"><h3 class="h-title">Güvenlik</h3><div class="muted">Klinik standart</div></div>
+            <div class="cardx-body">
+              <div class="d-flex gap-2 align-items-start p-3" style="border:1px solid var(--line); border-radius:16px;">
+                <span class="badgex ok">Şifreli</span>
+                <div><div style="font-weight:900;">Veri Koruma</div><div class="muted" style="font-size:13px;">Mesajlar şifreli saklanır, yetkisiz erişim engellenir.</div></div>
+              </div>
+              <div class="d-flex gap-2 align-items-start p-3 mt-2" style="border:1px solid var(--line); border-radius:16px;">
+                <span class="badgex warn">Acil</span>
+                <div><div style="font-weight:900;">Kriz Durumu</div><div class="muted" style="font-size:13px;">Acil durumda 112 / destek hattına başvurun.</div></div>
+              </div>
+              <div class="d-flex gap-2 align-items-start p-3 mt-2" style="border:1px solid var(--line); border-radius:16px;">
+                <span class="badgex ok">AI</span>
+                <div><div style="font-weight:900;">Maskeleme</div><div class="muted" style="font-size:13px;">AI analizinde kimlik bilgileri maskelenir.</div></div>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block body_extra %}
+<script>
+  const btnSend = document.getElementById("btnSend");
+  const msgInput = document.getElementById("msgInput");
+  const chatBody = document.getElementById("chatBody");
+
+  const chatHeadTitleEl = document.getElementById("chatHeadTitle");
+  const chatHeadSub = document.getElementById("chatHeadSub");
+  const headAvatar = document.querySelector('.chat-head .avatar');
+
+  function esc(s){ return (s||"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;"); }
+
+  function sentimentChipClass(label){
+    if(label === "pozitif") return "s-pos";
+    if(label === "negatif") return "s-neg";
+    return "s-neu";
+  }
+
+  function sentimentHtml(s){
+    if(!s || !s.label) return "";
+    const pct = Math.round((Number(s.confidence) || 0) * 100);
+    return `<div class="sentiment-row"><span class="sentiment-chip ${sentimentChipClass(s.label)}">${esc(s.label)} · ${pct}%</span><span class="sentiment-provider">${esc(s.provider || "")}</span></div>`;
+  }
+
+  const threads = {
+    doctor: {
+      title: "Dr. {{ doctor_name }}",
+      avatar: "DR",
+      subtitle: "Cevap süresi: genelde 1–3 saat • Çevrimiçi",
+      messages: [
+        {side:'left', text:'Merhaba, kaydını gördüm. İstersen bugün için kısa bir hedef belirleyelim.', time:'09:20'},
+        {side:'right', text:'Teşekkür ederim hocam, bugün biraz kaygılıydım ama daha iyiyim.', time:'09:22'},
+        {side:'left', text:'Anladım. Uykunu ve stresini takip edelim; küçük bir nefes egzersizi de deneyebilirsin.', time:'09:24'}
+      ]
+    },
+    mh_assistant: {
+      title: "Duygu Asistanı",
+      avatar: "AI",
+      subtitle: "BounTi uyumlu duygu sinyali • bilgilendirme (tanı koymaz)",
+      messages: [
+        {side:'left', text:'Merhaba, ben destek amaçlı bir sohbet asistanıyım. Bugün nasıl hissediyorsunuz? Yazdıklarınız kısa metin olarak duygu analizine gidebilir; kimlik bilgisi gönderilmez.', time:'—'}
+      ]
+    },
+    support: {
+      title: "Klinik Destek",
+      avatar: "KL",
+      subtitle: "Sistem ve idari mesajlar",
+      messages: [
+        {side:'left', text:'Bildirimlerin ve idari bilgilendirmeler burada görünür.', time:'Bugün'},
+        {side:'left', text:'Yeni bildirim olduğunda sağ üstteki bildirim alanı ile aynı içerik gösterilir.', time:'Bugün'}
+      ]
+    }
+  };
+
+  let currentThread = 'doctor';
+
+  function renderThread(key){
+    currentThread = key;
+    document.querySelectorAll('.chat-item').forEach(b=>b.classList.remove('active'));
+    document.querySelector(`.chat-item[data-thread="${key}"]`)?.classList.add('active');
+
+    const t = threads[key] || threads.doctor;
+    if(chatHeadTitleEl) chatHeadTitleEl.textContent = t.title;
+    if(headAvatar){
+      headAvatar.textContent = t.avatar;
+      if(key === "mh_assistant"){
+        headAvatar.style.borderColor = "rgba(99,102,241,0.35)";
+        headAvatar.style.background = "rgba(99,102,241,0.10)";
+        headAvatar.style.color = "#4338ca";
+      } else {
+        headAvatar.style.borderColor = "";
+        headAvatar.style.background = "";
+        headAvatar.style.color = "";
+      }
+    }
+    if(chatHeadSub){
+      if(key === 'doctor'){
+        chatHeadSub.innerHTML = 'Cevap süresi: genelde 1–3 saat • <span class="dot"></span> Çevrimiçi';
+      } else {
+        chatHeadSub.textContent = t.subtitle || '';
+      }
+    }
+
+    chatBody.innerHTML = '';
+    const dateEl = document.createElement('div');
+    dateEl.className = 'chat-date';
+    dateEl.textContent = 'Bugün';
+    chatBody.appendChild(dateEl);
+
+    for(const m of t.messages){
+      const row = document.createElement('div');
+      row.className = 'msg-row ' + (m.side === 'right' ? 'right' : 'left');
+      const sens = m.sentiment ? sentimentHtml(m.sentiment) : '';
+      row.innerHTML = `
+        <div class="bubble ${m.side === 'right' ? 'outgoing' : 'incoming'}">
+          ${esc(m.text)}
+          ${sens}
+          <div class="msg-meta">${esc(m.time)}</div>
+        </div>
+      `;
+      chatBody.appendChild(row);
+    }
+    chatBody.scrollTop = chatBody.scrollHeight;
+  }
+
+  document.querySelectorAll('.chat-item[data-thread]').forEach(btn=>{
+    btn.addEventListener('click', () => renderThread(btn.getAttribute('data-thread')));
+  });
+
+  async function sendMsg(){
+    const text = (msgInput.value || "").trim();
+    if(!text) return;
+
+    const t = threads[currentThread] || threads.doctor;
+    const time = new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+
+    if(currentThread === 'mh_assistant'){
+      t.messages.push({side:'right', text, time});
+      const row = document.createElement("div");
+      row.className = "msg-row right";
+      row.innerHTML = `<div class="bubble outgoing">${esc(text)}<div class="msg-meta">${time}</div></div>`;
+      chatBody.appendChild(row);
+      msgInput.value = "";
+      chatBody.scrollTop = chatBody.scrollHeight;
+
+      btnSend.disabled = true;
+      const csrftoken = (document.querySelector("[name=csrfmiddlewaretoken]")||{}).value || "";
+      const botTime = new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+      try{
+        const res = await fetch("/api/mental-health/chat/", {
+          method: "POST",
+          headers: {"Content-Type": "application/json", "X-CSRFToken": csrftoken},
+          body: JSON.stringify({message: text}),
+          credentials: "same-origin"
+        });
+        const data = await res.json();
+        if(!data.ok){
+          const errTxt = "Şu an yanıt üretilemedi. Lütfen tekrar deneyin.";
+          t.messages.push({side:'left', text: errTxt, time: botTime});
+          const botRow = document.createElement("div");
+          botRow.className = "msg-row left";
+          botRow.innerHTML = `<div class="bubble incoming">${esc(errTxt)}<div class="msg-meta">${botTime}</div></div>`;
+          chatBody.appendChild(botRow);
+        } else {
+          t.messages.push({side:'left', text: data.reply, time: botTime, sentiment: data.sentiment});
+          const botRow = document.createElement("div");
+          botRow.className = "msg-row left";
+          const sens = data.sentiment ? sentimentHtml(data.sentiment) : "";
+          let crisis = "";
+          if(data.flags && data.flags.crisis_hint){
+            crisis = `<div class="crisis-strip">Kriz işareti: Lütfen yalnız kalmayın; 112 / 182 / 183 hatlarını ve güvendiğiniz bir profesyoneli düşünün.</div>`;
+          }
+          botRow.innerHTML = `<div class="bubble incoming">${esc(data.reply)}${crisis}${sens}<div class="msg-meta">${botTime}</div></div>`;
+          chatBody.appendChild(botRow);
+          try {
+            await fetch("/api/backend/ai-chat/log/", {
+              method: "POST",
+              headers: {"Content-Type":"application/json", "X-CSRFToken": csrftoken},
+              body: JSON.stringify({message: text, ai_result: data})
+            });
+          } catch(_) {}
+        }
+      } catch(e){
+        const errTxt = "Bağlantı hatası. İnternetinizi kontrol edip tekrar deneyin.";
+        t.messages.push({side:'left', text: errTxt, time: botTime});
+        const botRow = document.createElement("div");
+        botRow.className = "msg-row left";
+        botRow.innerHTML = `<div class="bubble incoming">${esc(errTxt)}<div class="msg-meta">${botTime}</div></div>`;
+        chatBody.appendChild(botRow);
+      } finally {
+        btnSend.disabled = false;
+        chatBody.scrollTop = chatBody.scrollHeight;
+      }
+      return;
+    }
+
+    t.messages.push({side:'right', text, time});
+    const row = document.createElement("div");
+    row.className = "msg-row right";
+    row.innerHTML = `<div class="bubble outgoing">${esc(text)}<div class="msg-meta">${time}</div></div>`;
+    chatBody.appendChild(row);
+    msgInput.value = "";
+    chatBody.scrollTop = chatBody.scrollHeight;
+  }
+
+  btnSend.addEventListener("click", () => { void sendMsg(); });
+  msgInput.addEventListener("keydown", (e) => { if(e.key === "Enter") { void sendMsg(); } });
+
+  // Başlangıç: ?thread=mh veya mh_assistant → Duygu Asistanı sekmesi
+  const qs = new URLSearchParams(window.location.search);
+  const t0 = (qs.get("thread") || "").toLowerCase();
+  if(t0 === "mh" || t0 === "mh_assistant") renderThread("mh_assistant");
+  else renderThread("doctor");
+</script>
+{% endblock %}

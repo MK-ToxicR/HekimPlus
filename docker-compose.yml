@@ -1,0 +1,186 @@
+# HekimPlus — PostgreSQL-backed local product/demo stack.
+#
+#   docker compose up --build
+#
+# postgres + redis hazır olur, migrate one-shot service şemayı/seed'i hazırlar,
+# sonra web http://localhost:8000 adresinde erişilebilir.
+# Giriş bilgileri ve demo akışı için bkz. DEMO.md.
+#
+# Notlar:
+#   * Web servisi DJANGO_DEBUG=True ile koşar — düz HTTP localhost'ta Secure
+#     cookie / HTTPS-redirect login'i kırmasın diye (bkz. settings.py yorumları).
+#     Yine de demo amaçlı bir DJANGO_SECRET_KEY veriliyor.
+#   * ANALYSIS_PIPELINE_MODE=sync: günlük kaydı request içinde senkron analiz
+#     edilir → canlı demo worker'a bağımlı olmadan her zaman çalışır. redis +
+#     celery-worker + celery-beat periyodik görevler için (FR-10 hatırlatma,
+#     KVKK audio/bildirim purge) ayakta.
+#   * STT_BACKEND=faster-whisper: ürün yolunda gerçek STT çalışır. İlk gerçek
+#     transcribe/warm-up model cache'i boşsa Whisper modelini indirir (~GB).
+#     Hızlı mock demo gerekirse: STT_BACKEND=mock INSTALL_STT_DEPS=false docker compose up --build
+#   * MENTAL_HEALTH_SENTIMENT_BACKEND=mock: sentiment fine-tune ayrı hattın işi;
+#     STT ürünleştirmesi ilgisiz torch yüküne bağlı değildir.
+#   * Veritabanı PostgreSQL'dir. `docker compose up --build` artık ops kabul
+#     yolu olarak postgres + migrate + web + celery + redis stack'ini kaldırır.
+
+x-app-env: &app-env
+  DJANGO_DEBUG: "True"
+  DJANGO_SECRET_KEY: "django-insecure-demo-only-do-not-use-in-prod"
+  DJANGO_ALLOWED_HOSTS: "localhost,127.0.0.1"
+  POSTGRES_DB: "${POSTGRES_DB:-hekimplus}"
+  POSTGRES_USER: "${POSTGRES_USER:-hekimplus}"
+  POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-hekimplus_demo_password}"
+  POSTGRES_HOST: "postgres"
+  POSTGRES_PORT: "5432"
+  POSTGRES_CONN_MAX_AGE: "60"
+  POSTGRES_SSLMODE: "disable"
+  DJANGO_MEDIA_ROOT: "/media"
+  ANALYSIS_PIPELINE_MODE: "sync"
+  CELERY_BROKER_URL: "redis://redis:6379/0"
+  CELERY_RESULT_BACKEND: "redis://redis:6379/0"
+  # IP rate-limit sayaçları için paylaşımlı Redis cache (celery db 0; cache db 1).
+  # Set edilmezse settings LocMemCache'e düşer (worker başına ayrı sayar).
+  REDIS_CACHE_URL: "redis://redis:6379/1"
+  STT_BACKEND: "${STT_BACKEND:-faster-whisper}"
+  WHISPER_MODEL_ID: "medium"
+  WHISPER_DEVICE: "${WHISPER_DEVICE:-cpu}"
+  WHISPER_COMPUTE_TYPE: "${WHISPER_COMPUTE_TYPE:-int8}"
+  WHISPER_LANGUAGE: "${WHISPER_LANGUAGE:-tr}"
+  WHISPER_BEAM_SIZE: "${WHISPER_BEAM_SIZE:-5}"
+  HF_HOME: "/hf-cache"
+  MENTAL_HEALTH_SENTIMENT_BACKEND: "mock"
+  NOTIFICATION_CHANNELS: "${NOTIFICATION_CHANNELS:-IN_APP}"
+  TWILIO_ENABLED: "${TWILIO_ENABLED:-False}"
+  TWILIO_ACCOUNT_SID: "${TWILIO_ACCOUNT_SID:-}"
+  TWILIO_AUTH_TOKEN: "${TWILIO_AUTH_TOKEN:-}"
+  TWILIO_FROM_NUMBER: "${TWILIO_FROM_NUMBER:-}"
+  TWILIO_MESSAGING_SERVICE_SID: "${TWILIO_MESSAGING_SERVICE_SID:-}"
+  TWILIO_STATUS_CALLBACK_URL: "${TWILIO_STATUS_CALLBACK_URL:-}"
+  TWILIO_VERIFICATION_CHANNEL: "${TWILIO_VERIFICATION_CHANNEL:-WHATSAPP}"
+  TWILIO_WHATSAPP_ENABLED: "${TWILIO_WHATSAPP_ENABLED:-False}"
+  TWILIO_WHATSAPP_FROM: "${TWILIO_WHATSAPP_FROM:-whatsapp:+14155238886}"
+
+services:
+  web:
+    build:
+      context: .
+      args:
+        INSTALL_STT_DEPS: "${INSTALL_STT_DEPS:-true}"
+        INSTALL_ML_DEPS: "${INSTALL_ML_DEPS:-false}"
+    image: hekimplus-backend:demo
+    env_file:
+      - .env
+    environment:
+      <<: *app-env
+      RUN_MIGRATIONS: "False"
+      RUN_DEMO_SEED: "False"
+    ports:
+      - "8000:8000"
+    volumes:
+      - media-data:/media
+      - hf-cache:/hf-cache
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  migrate:
+    image: hekimplus-backend:demo
+    command: ./docker/entrypoint-migrate.sh
+    env_file:
+      - .env
+    environment:
+      <<: *app-env
+      RUN_DEMO_SEED: "${RUN_DEMO_SEED:-True}"
+      STT_BACKEND: "mock"
+    volumes:
+      - media-data:/media
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: "no"
+
+  celery-worker:
+    # web ile aynı imajı yeniden kullanır (build YOK) — aynı image tag'ini birden
+    # çok servisin paralel build edip export etmesi buildx'te "already exists"
+    # çakışması veriyordu. İmajı yalnız `web` build eder.
+    image: hekimplus-backend:demo
+    command: celery -A clinicui worker -l info
+    env_file:
+      - .env
+    environment:
+      <<: *app-env
+    volumes:
+      - media-data:/media
+      - hf-cache:/hf-cache
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      web:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  celery-beat:
+    # web'in build ettiği imajı yeniden kullanır (build YOK — yukarıdaki not).
+    image: hekimplus-backend:demo
+    command: celery -A clinicui beat -l info
+    env_file:
+      - .env
+    environment:
+      <<: *app-env
+    volumes:
+      - media-data:/media
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      web:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-hekimplus}"
+      POSTGRES_USER: "${POSTGRES_USER:-hekimplus}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-hekimplus_demo_password}"
+    ports:
+      # Host port 5433 avoids clashing with a developer's local Postgres on 5432.
+      # App containers still use POSTGRES_HOST=postgres and POSTGRES_PORT=5432.
+      - "${POSTGRES_HOST_PORT:-5433}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres-data:
+  media-data:
+  hf-cache:
